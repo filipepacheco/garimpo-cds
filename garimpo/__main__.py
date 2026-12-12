@@ -16,7 +16,7 @@ import time
 from datetime import date
 from typing import Callable, Dict, List, Optional, Tuple, Union
 
-from . import musica, avaliacao, lojas, planilha
+from . import musica, avaliacao, lojas, planilha, lastfm
 from .historico import Historico
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -373,7 +373,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     saida = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}.xlsx")
     planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
                     mudancas, config, discogs_precos, ouvidos, albuns_achados,
-                    musica.vezes_tocadas(pasta_musica))
+                    _vezes_que_ouviu(config, pasta_musica))
 
     disponiveis = sum(1 for d in desejos if d.achados)
     baratos = sum(1 for d in desejos if any(
@@ -458,6 +458,20 @@ def teste(buscar: Optional[Callable[[str], Union[bytes, str]]] = None,
     return problemas
 
 
+
+def _vezes_que_ouviu(config: dict, pasta_musica: str) -> Dict[str, int]:
+    """Plays por artista: Last.fm quando configurado, senão Apple Music e Spotify."""
+    usuario = (config.get("lastfm") or {}).get("usuario", "").strip()
+    if usuario:
+        vezes = lastfm.vezes_por_artista(
+            pasta_musica, usuario,
+            a_cada_dias=int(config["lastfm"].get("atualizar_a_cada_dias", 7)))
+        if vezes:
+            print(f"  Vezes que você ouviu: Last.fm ({usuario}).")
+            return vezes
+        print("  Vezes que você ouviu: sem dados do Last.fm, usei o Apple Music.")
+    return musica.vezes_tocadas(pasta_musica)
+
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="python -m garimpo", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -479,9 +493,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not args.planilha:
             p.error("diga qual planilha: python -m garimpo ouvidos saidas/cds-AAAA-MM-DD.xlsx")
         pasta_musica = _caminho(config.get("musica", {}).get("pasta", "musica"))
-        tocadas = musica.vezes_tocadas(pasta_musica)
+        tocadas = _vezes_que_ouviu(config, pasta_musica)
         if not tocadas:
-            print(f"Não achei plays em {pasta_musica}. Ponha lá o Library.xml do Apple Music.")
+            print(f"Não achei plays: configure o Last.fm (veja o README) ou ponha o "
+                  f"Library.xml do Apple Music em {pasta_musica}.")
             return 1
         n = planilha.acrescentar_ouvidos(args.planilha, tocadas)
         print(f"Pronto: {n} CDs ganharam a coluna Vezes que você ouviu o artista em {args.planilha}")

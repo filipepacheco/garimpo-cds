@@ -325,21 +325,25 @@ def acrescentar_ouvidos(caminho: str, tocadas: Dict[str, int]) -> int:
             continue
         ws = wb[nome]
         cabecalho = [c.value for c in ws[1]]
-        if COLUNA_OUVIDOS in cabecalho or "Artista" not in cabecalho:
+        if "Artista" not in cabecalho:
             continue
         col_artista = cabecalho.index("Artista") + 1
-        nova = len(cabecalho) + 1
-        c = ws.cell(row=1, column=nova, value=COLUNA_OUVIDOS)
-        c.font = NEGRITO
-        c.alignment = Alignment(wrap_text=True, vertical="top")
-        ws.column_dimensions[get_column_letter(nova)].width = 12
+        if COLUNA_OUVIDOS in cabecalho:
+            # A coluna já existe: troca os números (por exemplo, Apple Music por Last.fm)
+            nova = cabecalho.index(COLUNA_OUVIDOS) + 1
+        else:
+            nova = len(cabecalho) + 1
+            c = ws.cell(row=1, column=nova, value=COLUNA_OUVIDOS)
+            c.font = NEGRITO
+            c.alignment = Alignment(wrap_text=True, vertical="top")
+            ws.column_dimensions[get_column_letter(nova)].width = 12
         for linha in range(2, ws.max_row + 1):
             artista = ws.cell(row=linha, column=col_artista).value
             n = tocadas.get(normalizar(str(artista or "")), 0)
+            ws.cell(row=linha, column=nova, value=n or None)
             if n:
-                ws.cell(row=linha, column=nova, value=n)
                 preenchidos += 1
-        if ws.max_row > 1:
+        if ws.max_row > 1 and nova > len(cabecalho):
             ws.auto_filter.ref = f"A1:{get_column_letter(nova)}{ws.max_row}"
     wb.save(caminho)
     return preenchidos

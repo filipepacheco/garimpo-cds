@@ -442,6 +442,7 @@ class TestRodada(unittest.TestCase):
         with open(self.colecao, "w", newline="", encoding="utf-8") as f:
             csv.writer(f).writerows([["artista", "album"], ["Radiohead", "OK Computer"]])
         self.config = cli.ler_config()
+        self.config.pop("lastfm", None)   # os testes não chamam o Last.fm de verdade
 
     def tearDown(self):
         shutil.rmtree(self.pasta)
@@ -674,7 +675,13 @@ class TestRodada(unittest.TestCase):
         self.assertEqual(ws.cell(row=2, column=5).value, 67)
         self.assertIsNone(ws.cell(row=3, column=5).value)
         self.assertEqual(ws.cell(row=2, column=4).hyperlink.target, "https://exemplo/bloc")
-        self.assertEqual(pl.acrescentar_ouvidos(antiga, {"bloc party": 67}), 0)  # não repete
+        # De novo, com outra fonte: troca os números na mesma coluna, sem criar outra
+        self.assertEqual(pl.acrescentar_ouvidos(antiga, {"bloc party": 512, "fulano": 3}), 2)
+        ws = load_workbook(antiga)["Sebo Mosaico"]
+        self.assertEqual(ws.max_column, 5)
+        self.assertEqual(ws.cell(row=2, column=5).value, 512)
+        self.assertEqual(ws.cell(row=3, column=5).value, 3)
+
 
     def test_guarda_conforme_le(self):
         import sqlite3
@@ -760,6 +767,62 @@ class TestRodada(unittest.TestCase):
         # Guarda a página de cada lista que veio sem nenhum CD, sem pedir de novo à loja
         self.assertEqual(len(os.listdir(os.path.join(self.pasta, "debug"))), 3)
         self.assertEqual(len(buscar.chamadas), 4, buscar.chamadas)  # o Sebo tenta 100 e depois 20
+
+
+class TestLastfm(unittest.TestCase):
+    def setUp(self):
+        self.pasta = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.pasta)
+
+    def _api(self, pedidos):
+        paginas = {
+            1: {"topartists": {"artist": [{"name": "Franz Ferdinand", "playcount": "843"},
+                                          {"name": "Beyoncé", "playcount": "120"}],
+                               "@attr": {"page": "1", "totalPages": "2"}}},
+            2: {"topartists": {"artist": {"name": "Nirvana", "playcount": "5"},
+                               "@attr": {"page": "2", "totalPages": "2"}}},
+        }
+
+        def buscar(params):
+            pedidos.append(params)
+            return paginas[params["page"]]
+        return buscar
+
+    def test_le_todas_as_paginas_e_guarda(self):
+        from garimpo import lastfm
+        pedidos = []
+        with mock.patch.dict(os.environ, {"LASTFM_API_KEY": "chave-de-teste"}), \
+                mock.patch("builtins.print"), mock.patch("time.sleep"):
+            vezes = lastfm.vezes_por_artista(self.pasta, "x_lipe_x", "2026-12-12",
+                                             buscar=self._api(pedidos))
+        self.assertEqual(vezes[normalizar("Franz Ferdinand")], 843)
+        self.assertEqual(vezes[normalizar("Beyonce")], 120)
+        self.assertEqual(vezes["nirvana"], 5)
+        self.assertEqual([p["page"] for p in pedidos], [1, 2])
+        self.assertEqual(pedidos[0]["user"], "x_lipe_x")
+        self.assertEqual(pedidos[0]["period"], "overall")
+
+        # Até 7 dias depois, usa o arquivo guardado sem chamar a API
+        pedidos2 = []
+        with mock.patch("builtins.print"):
+            vezes2 = lastfm.vezes_por_artista(self.pasta, "x_lipe_x", "2026-12-18",
+                                              buscar=self._api(pedidos2))
+        self.assertEqual(pedidos2, [])
+        self.assertEqual(vezes2, vezes)
+
+    def test_sem_chave_usa_o_apple_music(self):
+        pasta = os.path.join(self.pasta, "musica")
+        os.makedirs(pasta)
+        with mock.patch.dict(os.environ, {"LASTFM_API_KEY": ""}), mock.patch("builtins.print"), \
+                mock.patch.object(cli.musica, "vezes_tocadas", return_value={"nirvana": 1}):
+            vezes = cli._vezes_que_ouviu({"lastfm": {"usuario": "x_lipe_x"}}, pasta)
+        self.assertEqual(vezes, {"nirvana": 1})
+
+    def test_erro_da_api(self):
+        from garimpo import lastfm
+        with self.assertRaises(RuntimeError):
+            lastfm.scrobbles_por_artista("x", "k", buscar=lambda p: {"error": 10,
+                                                                   "message": "Invalid API key"})
 
 
 if __name__ == "__main__":

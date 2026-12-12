@@ -26,5 +26,9 @@
     "minimo_por_album": 15,
     "max_albuns": 300
   },
-  "esgotados_da_locomotiva_a_cada_dias": 28
+  "esgotados_da_locomotiva_a_cada_dias": 28,
+  "lastfm": {
+    "usuario": "x_lipe_x",
+    "atualizar_a_cada_dias": 7
+  }
 }

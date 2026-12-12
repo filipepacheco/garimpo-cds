@@ -2,3 +2,5 @@ Coloque aqui as exportações da sua música. Esta pasta não vai para o GitHub.
 
 Apple Music: no app Música do Mac, Arquivo > Biblioteca > Exportar Biblioteca. Salve o .xml aqui.
 Spotify: na página de privacidade da sua conta, peça "Baixar seus dados". O Spotify manda um zip por email em alguns dias. Descompacte aqui dentro.
+
+Last.fm: salve aqui a sua chave de API num arquivo chamado lastfm_api_key.txt (veja o README). O scraper guarda os seus plays do Last.fm em lastfm-artistas.json.

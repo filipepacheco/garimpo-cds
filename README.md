@@ -12,7 +12,7 @@ Cada rodada gera `saidas/cds-AAAA-MM-DD.xlsx` com estas abas:
 
 Para ler só uma loja: `.venv/bin/python -m garimpo rodar --so sebo` (ou `--so locomotiva`). A planilha sai como `cds-AAAA-MM-DD-so-sebo.xlsx`, sem apagar a da rodada completa, e a próxima rodada completa compara cada loja com a última vez em que ela foi lida.
 
-A planilha sai sempre completa: o que a rodada não leu (a outra loja, ou os esgotados da Locomotiva fora da rodada do mês) entra com o último preço guardado no histórico. A coluna **Vezes que você ouviu o artista** soma os plays do Apple Music (Play Count) e do Spotify (30 s ou mais). Para pôr essa coluna numa planilha que já saiu, sem rodar de novo: `.venv/bin/python -m garimpo ouvidos saidas/cds-AAAA-MM-DD.xlsx` (ela vai no fim das abas das lojas). A coluna **Preço lido em**, nas abas das lojas, mostra de quando é cada preço, e a aba Compra do mês avisa no topo. O estoque desses CDs não é conferido de novo. Como segurança, ainda abre a página de até 30 CDs da Locomotiva que iriam para a compra do mês (`max_paginas_de_produto` no config.json).
+A planilha sai sempre completa: o que a rodada não leu (a outra loja, ou os esgotados da Locomotiva fora da rodada do mês) entra com o último preço guardado no histórico. A coluna **Vezes que você ouviu o artista** vem dos seus scrobbles no Last.fm (veja "Last.fm" abaixo). Sem o Last.fm, ela soma os plays do Apple Music (Play Count) e do Spotify (30 s ou mais). Para pôr essa coluna numa planilha que já saiu, sem rodar de novo: `.venv/bin/python -m garimpo ouvidos saidas/cds-AAAA-MM-DD.xlsx` (ela vai no fim das abas das lojas; se a coluna já existe, os números são trocados). A coluna **Preço lido em**, nas abas das lojas, mostra de quando é cada preço, e a aba Compra do mês avisa no topo. O estoque desses CDs não é conferido de novo. Como segurança, ainda abre a página de até 30 CDs da Locomotiva que iriam para a compra do mês (`max_paginas_de_produto` no config.json).
 - **Mudanças:** o que chegou, baixou, subiu, esgotou ou saiu das lojas desde a rodada anterior. O que é da wishlist vem primeiro.
 - **Locomotiva - Usados**, **Locomotiva - Novos** e **Sebo Mosaico:** tudo o que cada loja tem, com filtro em cada coluna.
 
@@ -76,6 +76,17 @@ O scraper soma os artistas da sua música aos da wishlist e da coleção. Os ach
 
 - **Apple Music:** no app Música do Mac, Arquivo > Biblioteca > Exportar Biblioteca, e salve o `.xml` em `~/garimpo-cds/musica/`. Repita de vez em quando para atualizar.
 - **Spotify:** na página de privacidade da sua conta no site do Spotify, peça para baixar seus dados. O Spotify manda um zip por email em alguns dias. Descompacte dentro de `~/garimpo-cds/musica/`.
+
+### Last.fm
+
+O Last.fm guarda tudo o que você ouviu desde que ligou o scrobble, em qualquer app, então é a fonte da coluna "Vezes que você ouviu o artista". O usuário fica em `lastfm.usuario` no config.json (`x_lipe_x`). Para ler, o scraper precisa de uma chave de API do Last.fm, que é grátis:
+
+1. Entre no Last.fm e crie uma conta de API em https://www.last.fm/api/account/create (nome do app: garimpo-cds; o resto pode ficar vazio).
+2. Copie a "API key" (não precisa do "Shared secret") e salve num arquivo: `echo SUA_CHAVE > ~/garimpo-cds/musica/lastfm_api_key.txt`. Ou deixe na variável `LASTFM_API_KEY`.
+
+Os números ficam guardados em `musica/lastfm-artistas.json` e são lidos de novo a cada 7 dias (`lastfm.atualizar_a_cada_dias`). Sem chave ou sem internet, o scraper usa o último arquivo guardado, ou o Apple Music.
+
+Os pontos que escolhem os artistas e álbuns da compra do mês continuam vindo do Apple Music e do Spotify.
 
 A compra do mês também ganha a lista "Álbuns que você mais ouve e ainda não tem em CD": os 300 álbuns mais ouvidos da biblioteca (singles, EPs e coletâneas de vários artistas ficam de fora), com a melhor oferta de cada um nas lojas. Os da sua coleção não aparecem.
 
