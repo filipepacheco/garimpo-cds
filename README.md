@@ -24,9 +24,10 @@ O histórico fica em `dados/historico.sqlite`, então a comparação melhora a c
 
 ## Como usar no Mac
 
-1. **Baixe a pasta** e abra o Terminal nela:
+1. **Clone o repositório** e entre na pasta:
    ```bash
-   cd ~/Downloads/garimpo-cds
+   git clone https://github.com/filipepacheco/garimpo-cds.git ~/garimpo-cds
+   cd ~/garimpo-cds
    ```
 2. **Crie o ambiente** (uma vez só):
    ```bash
@@ -62,20 +63,14 @@ Dá para editar os dois no Numbers ou no Excel, desde que salve como CSV.
 - `limites`: os 15% e os 25% de cima.
 - `discogs`: desligado. Para ligar, gere um token pessoal nas configurações de desenvolvedor da sua conta do Discogs, deixe `"ativo": true` e rode com `DISCOGS_TOKEN=seu_token .venv/bin/python -m garimpo rodar`. Aí a "Compra do mês" mostra o menor preço do Discogs em reais. Esse preço não inclui frete de fora nem imposto de importação, e não fica guardado.
 
-## Publicar no GitHub
-
-O repositório é seu, no `filipepacheco`:
+## Atualizar
 
 ```bash
-git init
-git add .
-git commit -m "Garimpo de CDs"
-gh repo create filipepacheco/garimpo-cds --private --source . --push
+git pull
+.venv/bin/pip install -r requirements.txt
 ```
 
-Sem o `gh`, crie o repositório vazio no site do GitHub e siga os comandos que ele mostra.
-
-O `.gitignore` deixa de fora o histórico, as planilhas e os logs.
+O `.gitignore` deixa de fora o histórico, as planilhas e os logs, então o `git pull` não mexe neles.
 
 ## Testes
 
