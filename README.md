@@ -34,7 +34,7 @@ O histórico fica em `dados/historico.sqlite`, então a comparação melhora a c
    git clone https://github.com/filipepacheco/garimpo-cds.git ~/garimpo-cds
    cd ~/garimpo-cds
    ```
-2. **Crie o ambiente** (uma vez só; precisa do Python 3.8 ou mais novo):
+2. **Crie o ambiente** (uma vez só; precisa do Python 3.10 ou mais novo):
    ```bash
    python3 -m venv .venv
    .venv/bin/pip install -r requirements.txt
@@ -59,7 +59,7 @@ O histórico fica em `dados/historico.sqlite`, então a comparação melhora a c
 - `wishlist.csv`: colunas `artista`, `album`, `estado` (`usado`, `novo` ou `qualquer`), `preco_planilha_antiga`, `notas`. Já vem com as 120 da sua planilha antiga. 18 delas vieram sem artista (a planilha antiga tinha `#VALUE!`); preencha o artista para elas serem achadas com segurança. `S/T` e `2` só são achados com o artista.
 - `colecao.csv`: colunas `artista`, `album`, `preco_pago`. Já vem com os 30 CDs da aba Lipe. Serve para os achados não sugerirem o que você já tem.
 
-Dá para editar os dois no Numbers ou no Excel, desde que salve como CSV. O scraper aceita CSV separado por vírgula ou por ponto e vírgula, em UTF-8 ou no formato antigo do Excel. Um preço que não é número (como `#VALUE!`) fica vazio.
+Dá para editar os dois no Numbers ou no Excel, desde que salve como CSV. O scraper aceita CSV separado por vírgula ou por ponto e vírgula, em UTF-8 ou no formato antigo do Excel. Um preço que não é número (como `#VALUE!`) fica vazio, e a rodada avisa a linha.
 
 ## Ajustes no `config.json`
 
