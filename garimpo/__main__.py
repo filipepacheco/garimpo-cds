@@ -33,7 +33,8 @@ def ler_config(caminho: Optional[str] = None) -> dict:
 
 def coletar(buscar: Callable[[str], bytes], max_paginas: int,
             ao_ler: Optional[Callable[[lojas.Anuncio], None]] = None,
-            parar_nos_esgotados: bool = False) -> List[lojas.Anuncio]:
+            parar_nos_esgotados: bool = False,
+            so: Optional[str] = None) -> List[lojas.Anuncio]:
     """Lê as duas lojas ao mesmo tempo, cada uma no seu ritmo.
     Cada CD lido passa por ao_ler na hora (nesta thread), para ser guardado."""
     def canal(nome):
@@ -49,6 +50,8 @@ def coletar(buscar: Callable[[str], bytes], max_paginas: int,
                                          parar_nos_esgotados=parar_nos_esgotados)),
         ("Sebo Mosaico", lambda: lojas.listar_sebo(buscar, max_paginas)),
     ]
+    if so:   # "sebo" ou "locomotiva": lê só essa loja
+        lojas_a_ler = [(n, g) for n, g in lojas_a_ler if so in n.lower()]
     fila: "queue.Queue" = queue.Queue(maxsize=2000)
     FIM, INTERROMPIDO = object(), object()
 
@@ -169,7 +172,8 @@ def _guardar_estado(pasta_dados: str, chave: str, valor: str) -> None:
 
 def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
           hoje: Optional[str] = None, pasta_dados: Optional[str] = None,
-          pasta_saidas: Optional[str] = None, completa: bool = False) -> str:
+          pasta_saidas: Optional[str] = None, completa: bool = False,
+          so: Optional[str] = None) -> str:
     hoje = hoje or date.today().isoformat()
     pasta_dados = pasta_dados or _caminho("dados")
     pasta_saidas = pasta_saidas or _caminho("saidas")
@@ -178,20 +182,26 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     buscar = buscar or lojas.Navegador(config.get("intervalo_entre_paginas_segundos", 2.0))
 
     comeco = time.monotonic()
-    ler_esgotados = _ler_esgotados_hoje(pasta_dados, hoje,
+    codigos = {"locomotiva": ["locomotiva"], "sebo": ["sebo_mosaico"]}
+    lojas_da_rodada = codigos[so] if so else ["locomotiva", "sebo_mosaico"]
+    sufixo = f"-so-{so}" if so else ""
+    ler_esgotados = "locomotiva" in lojas_da_rodada and _ler_esgotados_hoje(pasta_dados, hoje,
                                         int(config.get("esgotados_da_locomotiva_a_cada_dias", 28)),
                                         completa)
     if ler_esgotados:
         print("Rodada do mês: lê também os esgotados da Locomotiva, para referência de preço.")
-    print("Lendo as duas lojas ao mesmo tempo (cada uma recebe uma página a cada poucos segundos)...")
+    if so:
+        print(f"Lendo só {avaliacao.NOMES_LOJAS.get(lojas_da_rodada[0], so)}...")
+    else:
+        print("Lendo as duas lojas ao mesmo tempo (cada uma recebe uma página a cada poucos segundos)...")
     hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
     try:
-        rodada = hist.abrir_rodada(["locomotiva", "sebo_mosaico"])
+        rodada = hist.abrir_rodada(lojas_da_rodada)
 
         lidos = {"n": 0}
         # Uma lista simples que cresce durante a rodada: dá para abrir no Excel ou no
         # Numbers enquanto lê. A planilha .xlsx completa só sai no fim.
-        caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}-lendo.csv")
+        caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}-lendo.csv")
         parcial = open(caminho_parcial, "w", newline="", encoding="utf-8-sig")
         escritor = csv.writer(parcial)
         escritor.writerow(["Loja", "Lista", "Artista", "Álbum", "Estado", "Preço", "Em estoque",
@@ -211,7 +221,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 
         try:
             anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar,
-                               parar_nos_esgotados=not ler_esgotados)
+                               parar_nos_esgotados=not ler_esgotados, so=so)
         except KeyboardInterrupt:
             hist.salvar()
             parcial.close()
@@ -227,7 +237,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         hist.fechar_rodada(rodada, len(anuncios))
         if ler_esgotados:
             _guardar_estado(pasta_dados, "esgotados_da_locomotiva", hoje)
-        anterior = hist.precos_da_rodada(hist.rodada_anterior(rodada))
+        anterior = hist.precos_anteriores(rodada, lojas_da_rodada)
         resumo = hist.resumo_por_anuncio()
         antigos = hist.anuncios_antigos_por_chave(rodada)
     finally:
@@ -318,7 +328,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
                         print(f"  Discogs: parei ({erro}).")
                         break
 
-    saida = os.path.join(pasta_saidas, f"cds-{hoje}.xlsx")
+    saida = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}.xlsx")
     planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
                     mudancas, config, discogs_precos, ouvidos, albuns_achados)
 
@@ -400,10 +410,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--config", help="outro config.json")
     p.add_argument("--completa", action="store_true",
                    help="lê também os esgotados da Locomotiva, mesmo antes de fazer um mês")
+    p.add_argument("--so", choices=["sebo", "locomotiva"],
+                   help="lê só uma das lojas (a planilha sai com -so-sebo ou -so-locomotiva no nome)")
     args = p.parse_args(argv)
     if args.comando == "teste":
         return 1 if teste() else 0
-    rodar(ler_config(args.config), completa=args.completa)
+    rodar(ler_config(args.config), completa=args.completa, so=args.so)
     return 0
 
 

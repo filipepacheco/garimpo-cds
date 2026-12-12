@@ -311,6 +311,33 @@ class TestRodada(unittest.TestCase):
             return self.colecao
         return os.path.join(self.pasta, *partes)
 
+    def test_rodada_so_do_sebo(self):
+        loco = fixture("locomotiva_p1.html")
+        sebo = fixture("sebo_p1.html")
+        tudo = buscador({"cds-usados-ct-434a0?pageNum=1&": loco, "cds/?sort_by": sebo})
+        pedidas = []
+
+        def so_sebo(url):
+            pedidas.append(url)
+            return tudo(url)
+        with mock.patch.object(cli, "_caminho", self.caminho), mock.patch("builtins.print"):
+            cli.rodar(self.config, tudo, "2026-12-13", self.pasta, self.pasta)
+            saida = cli.rodar(self.config, so_sebo, "2026-12-14", self.pasta, self.pasta, so="sebo")
+            # Na rodada completa seguinte, a Locomotiva é comparada com a de 13/12
+            loco2 = loco.replace(b"R$ 30,00", b"R$ 25,00")
+            saida3 = cli.rodar(self.config, buscador({"cds-usados-ct-434a0?pageNum=1&": loco2,
+                                                      "cds/?sort_by": sebo}),
+                               "2026-12-20", self.pasta, self.pasta)
+        self.assertFalse([u for u in pedidas if "locomotiva" in u])
+        self.assertTrue(saida.endswith("cds-2026-12-14-so-sebo.xlsx"))
+        wb = load_workbook(saida)
+        self.assertNotIn("Locomotiva - Usados", wb.sheetnames)
+        tipos = [r[0] for r in wb["Mudanças"].iter_rows(min_row=2, values_only=True) if r[0]]
+        self.assertNotIn("Saiu da loja", tipos)
+        mud = [tuple(r[:5]) for r in load_workbook(saida3)["Mudanças"].iter_rows(min_row=2, values_only=True)]
+        self.assertIn(("Baixou", "Locomotiva", "CD BLOC PARTY- SILENT ALARM (USADO)", 30.0, 25.0), mud)
+        self.assertNotIn("Chegou", [m[0] for m in mud])
+
     def test_duas_rodadas(self):
         loco = fixture("locomotiva_p1.html")
         sebo = fixture("sebo_p1.html")

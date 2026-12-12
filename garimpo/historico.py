@@ -119,6 +119,22 @@ class Historico:
         ).fetchone()
         return linha[0] if linha and linha[0] else None
 
+    def precos_anteriores(self, rodada: int,
+                          lojas: Iterable[str]) -> Dict[Tuple[str, str], sqlite3.Row]:
+        """Os preços de cada loja na última rodada completa que leu essa loja.
+
+        Uma rodada só do Sebo não apaga a Locomotiva da comparação da próxima."""
+        precos: Dict[Tuple[str, str], sqlite3.Row] = {}
+        for loja in lojas:
+            linha = self.db.execute(
+                """SELECT max(id) FROM rodadas WHERE id < ? AND fim IS NOT NULL
+                   AND ',' || lojas || ',' LIKE ?""", (rodada, f"%,{loja},%")
+            ).fetchone()
+            if linha and linha[0]:
+                precos.update({k: r for k, r in self.precos_da_rodada(linha[0]).items()
+                               if k[0] == loja})
+        return precos
+
     def precos_da_rodada(self, rodada: Optional[int]) -> Dict[Tuple[str, str], sqlite3.Row]:
         if rodada is None:
             return {}
