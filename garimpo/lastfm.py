@@ -137,6 +137,31 @@ def scrobbles_pelas_paginas(usuario: str, buscar: Optional[Callable[[str], bytes
     return artistas
 
 
+LISTAS = ("lastfm-artistas.tsv", "lastfm-artistas.txt", "lastfm-artistas.csv")
+
+
+def ler_lista(caminho: str) -> Dict[str, int]:
+    """Uma lista de artistas e plays que você salvou (posição, artista, plays).
+
+    Aceita colunas separadas por tab ou ponto e vírgula; linhas sem número no fim
+    (o cabeçalho) ficam de fora."""
+    artistas: Dict[str, int] = {}
+    with open(caminho, encoding="utf-8-sig") as f:
+        for linha in f:
+            linha = linha.strip()
+            if not linha:
+                continue
+            sep = "\t" if "\t" in linha else ";"
+            partes = [p.strip() for p in linha.split(sep)]
+            if len(partes) < 2 or not re.fullmatch(r"[\d.,]+", partes[-1]):
+                continue
+            n = int(re.sub(r"\D", "", partes[-1]))
+            nome = partes[-2] if len(partes) >= 3 or not partes[0].isdigit() else ""
+            if nome and n:
+                artistas[nome] = artistas.get(nome, 0) + n
+    return artistas
+
+
 def vezes_por_artista(pasta_musica: str, usuario: str, hoje: Optional[str] = None,
                       a_cada_dias: int = 7,
                       buscar: Optional[Callable[[dict], dict]] = None,
@@ -146,6 +171,12 @@ def vezes_por_artista(pasta_musica: str, usuario: str, hoje: Optional[str] = Non
     Com chave de API, usa a API; sem chave, as páginas públicas. Se não der para ler,
     usa o último arquivo guardado, se houver."""
     hoje = hoje or date.today().isoformat()
+    for nome_lista in LISTAS:   # uma lista salva por você tem prioridade
+        lista = os.path.join(pasta_musica, nome_lista)
+        if os.path.exists(lista):
+            artistas = ler_lista(lista)
+            print(f"  Last.fm: {len(artistas)} artistas da sua lista {nome_lista}.")
+            return {normalizar(n): v for n, v in artistas.items() if normalizar(n)}
     cache = os.path.join(pasta_musica, "lastfm-artistas.json")
     guardado = {}
     try:

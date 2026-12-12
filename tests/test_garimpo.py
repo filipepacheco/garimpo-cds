@@ -857,6 +857,21 @@ class TestLastfm(unittest.TestCase):
             lastfm.scrobbles_pelas_paginas(
                 "x", lambda url: b"<html><title>Client Challenge</title></html>", self.pasta)
 
+    def test_lista_salva_tem_prioridade(self):
+        from garimpo import lastfm
+        with open(os.path.join(self.pasta, "lastfm-artistas.tsv"), "w", encoding="utf-8") as f:
+            f.write("posicao\nartista\nplays\n1\tDavid Bowie\t4326\n"
+                    "33\tTyler, The Creator\t1029\n133\tFranz Ferdinand\t342\n"
+                    "228\tBeyoncé\t170\n")
+        with mock.patch("builtins.print"):
+            vezes = lastfm.vezes_por_artista(self.pasta, "x_lipe_x", "2026-12-12",
+                                             buscar=lambda p: self.fail("não chama a API"),
+                                             buscar_pagina=lambda u: self.fail("nem a página"))
+        self.assertEqual(vezes[normalizar("Franz Ferdinand")], 342)
+        self.assertEqual(vezes[normalizar("Tyler, The Creator")], 1029)
+        self.assertEqual(vezes[normalizar("Beyonce")], 170)
+        self.assertEqual(len(vezes), 4)
+
     def test_erro_da_api(self):
         from garimpo import lastfm
         with self.assertRaises(RuntimeError):

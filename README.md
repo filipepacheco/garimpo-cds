@@ -83,6 +83,8 @@ O Last.fm guarda tudo o que você ouviu desde que ligou o scrobble, em qualquer 
 
 O scraper lê as páginas públicas da sua biblioteca (`last.fm/user/x_lipe_x/library/artists`), uma a cada 2 segundos, sem cookie e sem login, e só se o robots.txt do Last.fm deixar. Em 12/12/2026 o Last.fm respondeu a essa leitura com uma verificação anti-robô, então o caminho que funciona é a API oficial: crie uma chave grátis em https://www.last.fm/api/account/create e salve em `musica/lastfm_api_key.txt` (ou na variável `LASTFM_API_KEY`). Com a chave, ele usa a API.
 
+Se você salvar uma lista sua em `musica/lastfm-artistas.tsv` (colunas posição, artista e plays, separadas por tab), ela tem prioridade: o scraper não chama o Last.fm. Os artistas fora da lista ficam sem número.
+
 Os números ficam guardados em `musica/lastfm-artistas.json` e são lidos de novo a cada 7 dias (`lastfm.atualizar_a_cada_dias`). Sem chave ou sem internet, o scraper usa o último arquivo guardado, ou o Apple Music.
 
 Os pontos que escolhem os artistas e álbuns da compra do mês continuam vindo do Apple Music e do Spotify.
