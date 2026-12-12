@@ -282,7 +282,7 @@ class TestWishlist(unittest.TestCase):
         desejos = avaliacao.ler_wishlist(os.path.join(raiz, "wishlist.csv"))
         colecao = avaliacao.ler_colecao(os.path.join(raiz, "colecao.csv"))
         self.assertEqual(len(desejos), 120)
-        self.assertEqual(len(colecao), 30)
+        self.assertGreaterEqual(len(colecao), 30)   # cresce conforme você cadastra
 
 
 class TestRodada(unittest.TestCase):
