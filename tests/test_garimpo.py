@@ -363,7 +363,7 @@ class TestRodada(unittest.TestCase):
             saida = cli.rodar(self.config, buscar, "2026-12-20", self.pasta, self.pasta)
         linhas = list(load_workbook(saida)["Locomotiva - Usados"].iter_rows(min_row=2, values_only=True))
         self.assertEqual(len(linhas), 25)
-        esgotados = [r for r in linhas if r[10] == "Esgotado"]
+        esgotados = [r for r in linhas if r[11] == "Esgotado"]
         self.assertEqual(len(esgotados), 5)
         self.assertTrue(all(r[-1] == "13/12/2026" for r in esgotados))
 
@@ -480,6 +480,7 @@ class TestRodada(unittest.TestCase):
         self.assertEqual(musica.ler_apple_music(caminho)["Sade"], 6)
 
     def test_artistas_ouvidos_entram_nos_achados(self):
+        from garimpo import musica
         self._exportacoes_de_musica()
         loco = fixture("locomotiva_p1.html")
         sebo = fixture("sebo_p1.html")
@@ -501,6 +502,13 @@ class TestRodada(unittest.TestCase):
         album = [r for r in linhas[cabecalho:cabecalho + 6] if r[1] == "Silent Alarm"]
         self.assertTrue(album, linhas)
         self.assertEqual(album[0][9], 16)
+        # Nas abas das lojas, quantas vezes o artista tocou: 4 x 3 + 50 no Apple Music
+        # e 5 plays de 30 s ou mais no Spotify (biblioteca e favoritas não contam)
+        aba = list(load_workbook(saida)["Locomotiva - Usados"].iter_rows(values_only=True))
+        self.assertEqual(aba[0][3], "Vezes que você ouviu o artista")
+        vezes = {r[1]: r[3] for r in aba[1:]}
+        self.assertEqual(vezes["BLOC PARTY"] if "BLOC PARTY" in vezes else vezes["Bloc Party"], 67)
+        self.assertEqual(musica.vezes_tocadas(os.path.join(self.pasta, "musica"))["nirvana"], 1)
 
     def test_guarda_conforme_le(self):
         import sqlite3

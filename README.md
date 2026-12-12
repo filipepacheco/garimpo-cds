@@ -12,7 +12,7 @@ Cada rodada gera `saidas/cds-AAAA-MM-DD.xlsx` com estas abas:
 
 Para ler só uma loja: `.venv/bin/python -m garimpo rodar --so sebo` (ou `--so locomotiva`). A planilha sai como `cds-AAAA-MM-DD-so-sebo.xlsx`, sem apagar a da rodada completa, e a próxima rodada completa compara cada loja com a última vez em que ela foi lida.
 
-A planilha sai sempre completa: o que a rodada não leu (a outra loja, ou os esgotados da Locomotiva fora da rodada do mês) entra com o último preço guardado no histórico. A coluna **Preço lido em**, nas abas das lojas, mostra de quando é cada preço, e a aba Compra do mês avisa no topo. O estoque desses CDs não é conferido de novo. Como segurança, ainda abre a página de até 30 CDs da Locomotiva que iriam para a compra do mês (`max_paginas_de_produto` no config.json).
+A planilha sai sempre completa: o que a rodada não leu (a outra loja, ou os esgotados da Locomotiva fora da rodada do mês) entra com o último preço guardado no histórico. A coluna **Vezes que você ouviu o artista** soma os plays do Apple Music (Play Count) e do Spotify (30 s ou mais). A coluna **Preço lido em**, nas abas das lojas, mostra de quando é cada preço, e a aba Compra do mês avisa no topo. O estoque desses CDs não é conferido de novo. Como segurança, ainda abre a página de até 30 CDs da Locomotiva que iriam para a compra do mês (`max_paginas_de_produto` no config.json).
 - **Mudanças:** o que chegou, baixou, subiu, esgotou ou saiu das lojas desde a rodada anterior. O que é da wishlist vem primeiro.
 - **Locomotiva - Usados**, **Locomotiva - Novos** e **Sebo Mosaico:** tudo o que cada loja tem, com filtro em cada coluna.
 

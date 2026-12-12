@@ -82,7 +82,8 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
            colecao: List[Tuple[str, str]], curtidos: List[str], mudancas: List[dict],
            config: dict, discogs: Optional[Dict[int, Tuple[Optional[float], Optional[str]]]] = None,
            ouvidos: Optional[Dict[str, int]] = None,
-           albuns: Optional[List[Tuple[str, str, int, List[Anuncio]]]] = None) -> None:
+           albuns: Optional[List[Tuple[str, str, int, List[Anuncio]]]] = None,
+           tocadas: Optional[Dict[str, int]] = None) -> None:
     fretes = config.get("frete_estimado", {})
     orcamento = float(config.get("orcamento_mensal") or 0)
     max_achados = int(config.get("max_achados", 50))
@@ -204,10 +205,14 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         if curte(a.info.artista):
             achados.append(a)
 
-    def vezes(a: Anuncio) -> int:
+    def pontos(a: Anuncio) -> int:
         return ouvidos.get(normalizar(a.info.artista), 0)
+
+    def vezes(a: Anuncio) -> int:
+        # Quantas vezes o artista tocou (sem os pontos de biblioteca e favoritas)
+        return (tocadas or {}).get(normalizar(a.info.artista), 0)
     # Os artistas que você mais ouve vêm primeiro, depois o mais barato
-    achados.sort(key=lambda a: (-vezes(a),) + _ordem(a, avaliacoes[(a.loja, a.id)], 0))
+    achados.sort(key=lambda a: (-pontos(a),) + _ordem(a, avaliacoes[(a.loja, a.id)], 0))
     colunas_achado = [
         ("Artista", 24, None), ("Álbum", 32, None), ("Loja", 14, None), ("Estado", 9, None),
         ("Importado", 10, None), ("Preço", 11, "reais"), ("Avaliação", 18, "avaliacao"),
@@ -276,7 +281,7 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         ws = wb.create_sheet(nome)
         aba = _Aba(ws, [
             ("Título", 56, None), ("Artista", 24, None), ("Álbum", 30, None),
-            ("Estado", 9, None), ("Importado", 10, None), ("Duplo ou box", 9, None),
+            ("Vezes que você ouviu o artista", 12, None), ("Estado", 9, None), ("Importado", 10, None), ("Duplo ou box", 9, None),
             ("Digipack", 9, None), ("Slipcase", 9, None), ("Preço", 11, "reais"),
             ("Preço antes da promoção", 12, "reais"), ("Avaliação", 18, "avaliacao"),
             ("Por quê", 48, None), ("Menor preço visto", 11, "reais"),
@@ -287,7 +292,8 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
             av = avaliacoes[(a.loja, a.id)]
             rotulo = av.rotulo if a.disponivel else "Esgotado"
             aba.escrever([
-                a.titulo, a.info.artista, a.info.album, _estado(a), _sim(a.info.importado),
+                a.titulo, a.info.artista, a.info.album, vezes(a) or None, _estado(a),
+                _sim(a.info.importado),
                 _sim(a.info.duplo or a.info.box), _sim(a.info.digipack), _sim(a.info.slipcase),
                 a.preco, a.preco_antigo, rotulo, av.base, av.menor_visto,
                 "/".join(reversed((av.primeira_vez or data).split("-"))),

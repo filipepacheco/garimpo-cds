@@ -363,7 +363,8 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 
     saida = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}.xlsx")
     planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
-                    mudancas, config, discogs_precos, ouvidos, albuns_achados)
+                    mudancas, config, discogs_precos, ouvidos, albuns_achados,
+                    musica.vezes_tocadas(pasta_musica))
 
     disponiveis = sum(1 for d in desejos if d.achados)
     baratos = sum(1 for d in desejos if any(

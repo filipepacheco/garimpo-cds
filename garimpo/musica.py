@@ -155,6 +155,39 @@ def artistas_ouvidos(pasta: str) -> Tuple[Dict[str, int], Dict[str, str], List[s
     return dict(pontos), nomes, avisos
 
 
+def vezes_tocadas(pasta: str) -> Dict[str, int]:
+    """Quantas vezes cada artista tocou de verdade (nome normalizado → vezes).
+
+    Apple Music: a soma do Play Count das faixas. Spotify: cada play de 30 s ou mais
+    no histórico. Diferente dos pontos, não conta biblioteca nem favoritas."""
+    vezes: Counter = Counter()
+    if not os.path.isdir(pasta):
+        return {}
+    arquivos = sorted(glob.glob(os.path.join(pasta, "**", "*.xml"), recursive=True)
+                      + glob.glob(os.path.join(pasta, "**", "*.json"), recursive=True))
+    for arq in arquivos:
+        base = os.path.basename(arq).lower()
+        try:
+            if base.endswith(".xml"):
+                with open(arq, "rb") as f:
+                    dados = plistlib.load(f)
+                for faixa in (dados.get("Tracks") or {}).values():
+                    artista = faixa.get("Album Artist") or ""
+                    if not artista.strip() or faixa.get("Compilation") or _VARIOS.match(artista):
+                        artista = faixa.get("Artist") or ""
+                    n = int(faixa.get("Play Count") or 0)
+                    if n and artista.strip() and not _VARIOS.match(artista) \
+                            and not faixa.get("Podcast") and not faixa.get("Movie"):
+                        vezes[normalizar(artista)] += n
+            elif base.startswith(("streaminghistory", "streaming_history_audio")):
+                for nome, n in ler_spotify(arq).items():
+                    vezes[normalizar(nome)] += n
+        except Exception:
+            continue   # o aviso já sai na leitura dos artistas
+    vezes.pop("", None)
+    return dict(vezes)
+
+
 def principais(pontos: Dict[str, int], nomes: Dict[str, str], minimo: int,
                maximo: int) -> List[str]:
     """Os artistas que você mais ouve, do mais ouvido para o menos."""
