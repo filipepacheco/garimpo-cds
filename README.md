@@ -8,7 +8,7 @@ Cada rodada gera `saidas/cds-AAAA-MM-DD.xlsx` com estas abas:
 
 - **Compra do mês:** os CDs da sua wishlist que estão à venda, do mais barato para o mais caro em relação ao preço de referência. Embaixo, os achados baratos de artistas que você já curte (da wishlist ou da coleção) e que você ainda não tem.
 - **Wishlist:** cada CD da wishlist, com a melhor oferta ou "Não está à venda".
-- **Esgotados da Locomotiva:** a loja lista primeiro os CDs em estoque e depois os esgotados, cada grupo do mais novo para o mais antigo. O scraper percebe onde começam os esgotados (o número do produto dá um salto para cima) e marca todos dali em diante. Eles continuam no histórico, para servir de referência de preço, mas não entram na compra do mês. Como os preços deles quase não mudam, os esgotados são lidos uma vez por mês (`esgotados_da_locomotiva_a_cada_dias` no config.json); nas outras semanas a leitura para no primeiro esgotado e usa os preços da última leitura completa. Para ler tudo antes disso: `.venv/bin/python -m garimpo rodar --completa`.
+- **Esgotados da Locomotiva:** a loja lista primeiro os CDs em estoque e depois os esgotados, cada grupo do mais novo para o mais antigo. O scraper percebe onde começam os esgotados (o número do produto dá um salto para cima) e marca todos dali em diante. Eles continuam no histórico, para servir de referência de preço, mas não entram na compra do mês. Como os preços deles quase não mudam, os esgotados são lidos uma vez por mês (`esgotados_da_locomotiva_a_cada_dias` no config.json); nas outras semanas a leitura para no primeiro esgotado e usa os preços da última leitura completa. Para ler tudo antes disso: `.venv/bin/python -m garimpo rodar --completa`. Na aba Mudanças, um esgotado só aparece quando estava à venda na rodada anterior.
 
 Para ler só uma loja: `.venv/bin/python -m garimpo rodar --so sebo` (ou `--so locomotiva`). A planilha sai como `cds-AAAA-MM-DD-so-sebo.xlsx`, sem apagar a da rodada completa, e a próxima rodada completa compara cada loja com a última vez em que ela foi lida.
 
@@ -34,7 +34,7 @@ O histórico fica em `dados/historico.sqlite`, então a comparação melhora a c
    git clone https://github.com/filipepacheco/garimpo-cds.git ~/garimpo-cds
    cd ~/garimpo-cds
    ```
-2. **Crie o ambiente** (uma vez só):
+2. **Crie o ambiente** (uma vez só; precisa do Python 3.10 ou mais novo):
    ```bash
    python3 -m venv .venv
    .venv/bin/pip install -r requirements.txt
@@ -44,7 +44,7 @@ O histórico fica em `dados/historico.sqlite`, então a comparação melhora a c
    .venv/bin/python -m garimpo teste
    ```
    Se alguma lista aparecer com 0 CDs, ele guarda a página em `debug/`. Me mande esse arquivo que eu ajusto a leitura.
-4. **Rode de verdade.** As duas lojas são lidas ao mesmo tempo, e na Locomotiva os usados e os novos também. Cada lista recebe no máximo uma página a cada 2 segundos (a Locomotiva, até duas páginas por vez) (`intervalo_entre_paginas_segundos` no config.json). Enquanto lê, os CDs vão entrando em `saidas/cds-AAAA-MM-DD-lendo.csv` (abra de novo no Excel ou no Numbers para ver os novos). A planilha .xlsx completa, com as avaliações, só sai no fim, quando dá para comparar os preços. No fim o scraper também mostra quanto tempo cada loja e a conferência de estoque levaram:
+4. **Rode de verdade.** As duas lojas são lidas ao mesmo tempo, e na Locomotiva os usados e os novos também. Cada lista recebe no máximo uma página a cada 2 segundos (a Locomotiva, até duas páginas por vez) (`intervalo_entre_paginas_segundos` no config.json). Enquanto lê, os CDs vão entrando em `saidas/cds-AAAA-MM-DD-lendo.csv`, com as colunas separadas por ";" (abra de novo no Excel ou no Numbers para ver os novos). A planilha .xlsx completa, com as avaliações, só sai no fim, quando dá para comparar os preços. No fim o scraper também mostra quanto tempo cada loja e a conferência de estoque levaram:
    ```bash
    .venv/bin/python -m garimpo rodar
    ```
@@ -59,13 +59,15 @@ O histórico fica em `dados/historico.sqlite`, então a comparação melhora a c
 - `wishlist.csv`: colunas `artista`, `album`, `estado` (`usado`, `novo` ou `qualquer`), `preco_planilha_antiga`, `notas`. Já vem com as 120 da sua planilha antiga. 18 delas vieram sem artista (a planilha antiga tinha `#VALUE!`); preencha o artista para elas serem achadas com segurança. `S/T` e `2` só são achados com o artista.
 - `colecao.csv`: colunas `artista`, `album`, `preco_pago`. Já vem com os 30 CDs da aba Lipe. Serve para os achados não sugerirem o que você já tem.
 
-Dá para editar os dois no Numbers ou no Excel, desde que salve como CSV.
+Dá para editar os dois no Numbers ou no Excel, desde que salve como CSV. O scraper aceita CSV separado por vírgula ou por ponto e vírgula, em UTF-8 ou no formato antigo do Excel. Um preço que não é número (como `#VALUE!`) fica vazio, e a rodada avisa a linha.
 
 ## Ajustes no `config.json`
 
 - `orcamento_mensal`: com um valor, a "Compra do mês" marca o que cabe no orçamento, na ordem da lista.
 - `frete_estimado`: some um frete por loja ao preço, para comparar o total.
 - `limites`: os 15% e os 25% de cima.
+- `max_paginas_por_lista`: o máximo de páginas que ele lê em cada lista. Se uma lista chegar nesse limite, ele avisa.
+- `max_achados`: quantos achados baratos de artistas que você curte vão para a compra do mês.
 - `discogs`: desligado. Para ligar, gere um token pessoal nas configurações de desenvolvedor da sua conta do Discogs, deixe `"ativo": true` e rode com `DISCOGS_TOKEN=seu_token .venv/bin/python -m garimpo rodar`. Aí a "Compra do mês" mostra o menor preço do Discogs em reais. Esse preço não inclui frete de fora nem imposto de importação, e não fica guardado.
 
 ## Artistas que você mais ouve (Apple Music e Spotify)
@@ -77,7 +79,7 @@ O scraper soma os artistas da sua música aos da wishlist e da coleção. Os ach
 
 A compra do mês também ganha a lista "Álbuns que você mais ouve e ainda não tem em CD": os 300 álbuns mais ouvidos da biblioteca (singles, EPs e coletâneas de vários artistas ficam de fora), com a melhor oferta de cada um nas lojas. Os da sua coleção não aparecem.
 
-Entram os artistas com pelo menos 10 pontos, até 300 (`musica` no config.json). No Apple Music, cada música na biblioteca vale 1 ponto e cada vez que tocou vale mais 1. No Spotify, cada vez que tocou por 30 segundos ou mais vale 1, e um álbum ou artista salvo vale 3.
+Entram os artistas com pelo menos 10 pontos, até 300 (`minimo_de_vezes` e `max_artistas` em `musica` no config.json). Entram os álbuns com pelo menos 15 pontos, até 300 (`minimo_por_album` e `max_albuns`). A planilha mostra os 40 primeiros desses álbuns (`max_albuns_na_planilha`). No Apple Music, cada música na biblioteca vale 1 ponto e cada vez que tocou vale mais 1. No Spotify, cada vez que tocou por 30 segundos ou mais vale 1, e um álbum ou artista salvo vale 3.
 
 ## Atualizar
 
@@ -86,7 +88,7 @@ git pull
 .venv/bin/pip install -r requirements.txt
 ```
 
-O `.gitignore` deixa de fora o histórico, as planilhas e os logs, então o `git pull` não mexe neles.
+O `.gitignore` deixa de fora o que fica em `dados/` (histórico e `estado.json`), as planilhas, os logs e a pasta `musica/`, então o `git pull` não mexe neles.
 
 ## Testes
 
@@ -94,4 +96,4 @@ O `.gitignore` deixa de fora o histórico, as planilhas e os logs, então o `git
 .venv/bin/python -m unittest discover -s tests -t .
 ```
 
-Os testes usam páginas de exemplo em `tests/fixtures/`, sem internet.
+Os testes usam páginas de exemplo em `tests/fixtures/`, sem internet. O GitHub Actions roda os mesmos testes em cada pull request.

@@ -26,17 +26,21 @@ class Discogs:
         self.intervalo = intervalo
         self._ultima = 0.0
 
+    TENTATIVAS = 3
+
     def _get(self, caminho: str, **params) -> dict:
-        espera = self.intervalo - (time.monotonic() - self._ultima)
-        if espera > 0:
-            time.sleep(espera)
-        resp = self.sessao.get(API + caminho, params=params, timeout=30)
-        self._ultima = time.monotonic()
-        if resp.status_code == 429:  # limite de pedidos por minuto
-            time.sleep(60)
-            return self._get(caminho, **params)
-        resp.raise_for_status()
-        return resp.json()
+        for tentativa in range(1, self.TENTATIVAS + 1):
+            espera = self.intervalo - (time.monotonic() - self._ultima)
+            if espera > 0:
+                time.sleep(espera)
+            resp = self.sessao.get(API + caminho, params=params, timeout=30)
+            self._ultima = time.monotonic()
+            if resp.status_code != 429:
+                resp.raise_for_status()
+                return resp.json()
+            if tentativa < self.TENTATIVAS:
+                time.sleep(60)  # limite de pedidos por minuto: espera e tenta de novo
+        raise RuntimeError("o Discogs recusou os pedidos (limite por minuto) três vezes seguidas")
 
     def menor_preco(self, artista: str, album: str) -> Tuple[Optional[float], Optional[str]]:
         """(menor preço em R$, link do lançamento) do primeiro CD que a busca achar."""

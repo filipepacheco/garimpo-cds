@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from datetime import date
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from . import musica, avaliacao, lojas, planilha
 from .historico import Historico
@@ -117,6 +117,14 @@ def _mudancas(atuais: List[lojas.Anuncio], anteriores: dict, desejos,
         k = (a.loja, a.id)
         vistos.add(k)
         antes = anteriores.get(k)
+        if not a.disponivel:
+            # Um esgotado só interessa se estava à venda na rodada anterior. Sem isso a
+            # rodada do mês, que lê os esgotados da Locomotiva, mostraria milhares como "Chegou".
+            if antes is not None and antes["disponivel"]:
+                mudancas.append({"tipo": "Esgotou", "loja": a.loja, "titulo": a.titulo,
+                                 "antes": antes["preco"], "url": a.url,
+                                 "wishlist": k in na_wishlist})
+            continue
         if antes is None:
             mudancas.append({"tipo": "Chegou", "loja": a.loja, "titulo": a.titulo,
                              "agora": a.preco, "url": a.url, "wishlist": k in na_wishlist})
@@ -124,10 +132,6 @@ def _mudancas(atuais: List[lojas.Anuncio], anteriores: dict, desejos,
             tipo = "Baixou" if a.preco < antes["preco"] else "Subiu"
             mudancas.append({"tipo": tipo, "loja": a.loja, "titulo": a.titulo,
                              "antes": antes["preco"], "agora": a.preco, "url": a.url,
-                             "wishlist": k in na_wishlist})
-        elif antes["disponivel"] and not a.disponivel:
-            mudancas.append({"tipo": "Esgotou", "loja": a.loja, "titulo": a.titulo,
-                             "antes": antes["preco"], "url": a.url,
                              "wishlist": k in na_wishlist})
     for k, antes in anteriores.items():
         if k not in vistos:
@@ -153,9 +157,10 @@ def _ler_esgotados_hoje(pasta_dados: str, hoje: str, a_cada_dias: int, completa:
             ultima = json.load(f).get("esgotados_da_locomotiva")
     except (OSError, ValueError):
         ultima = None
-    if not ultima:
+    try:
+        return (date.fromisoformat(hoje) - date.fromisoformat(str(ultima))).days >= a_cada_dias
+    except ValueError:      # estado.json sem data ou com data inválida: lê tudo
         return True
-    return (date.fromisoformat(hoje) - date.fromisoformat(ultima)).days >= a_cada_dias
 
 
 def _estado(pasta_dados: str) -> dict:
@@ -211,7 +216,8 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         # Numbers enquanto lê. A planilha .xlsx completa só sai no fim.
         caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}-lendo.csv")
         parcial = open(caminho_parcial, "w", newline="", encoding="utf-8-sig")
-        escritor = csv.writer(parcial)
+        # ";" porque o preço usa vírgula: é o separador que o Excel em português espera
+        escritor = csv.writer(parcial, delimiter=";")
         escritor.writerow(["Loja", "Lista", "Artista", "Álbum", "Estado", "Preço", "Em estoque",
                            "Título na loja", "Link"])
         print(f"Os CDs lidos vão aparecendo em {caminho_parcial}")
@@ -232,14 +238,14 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
                                parar_nos_esgotados=not ler_esgotados, so=so)
         except KeyboardInterrupt:
             hist.salvar()
-            parcial.close()
             n = hist.db.execute("SELECT count(*) FROM precos WHERE rodada = ?",
                                 (rodada,)).fetchone()[0]
             print(f"\nParei. Os {n} CDs lidos até aqui ficaram guardados no histórico. "
                   "A planilha só sai numa rodada completa.")
             raise SystemExit(1)
+        finally:
+            parcial.close()
         hist.salvar()
-        parcial.close()
         if not anuncios:
             raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
         hist.fechar_rodada(rodada, len(anuncios))
@@ -325,16 +331,19 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
               "na página de cada um...")
         hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
         inicio_estoque = time.monotonic()
+        esgotaram_na_conferencia = 0
         try:
             for n, a in enumerate(candidatos[:limite], 1):
-                lojas.progresso(f"Estoque: {n} de {min(len(candidatos), limite)}")
+                lojas.progresso(f"Estoque: {n} de {total}")
                 try:
                     if lojas.esgotado_na_pagina(buscar, a.url):
+                        if a.disponivel:
+                            esgotaram_na_conferencia += 1
                         a.disponivel = False
                         hist.marcar_esgotado(rodada, a.loja, a.id)
                 except Exception as erro:
                     print(f"  Não consegui conferir {a.url} ({erro})")
-            lojas.progresso(f"Estoque: {sum(not a.disponivel for a in candidatos)} "
+            lojas.progresso(f"Estoque: {esgotaram_na_conferencia} de {total} "
                             f"estavam esgotados ({_duracao(time.monotonic() - inicio_estoque)})",
                             fim=True)
         finally:
@@ -397,21 +406,28 @@ def _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos):
     return lista
 
 
-def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional[str] = None) -> int:
+def teste(buscar: Optional[Callable[[str], Union[bytes, str]]] = None,
+          pasta_debug: Optional[str] = None, intervalo: float = 2.0) -> int:
     """Lê a primeira página de cada lista e mostra três CDs de cada uma."""
-    buscar = buscar or lojas.Navegador(2.0)
+    buscar = buscar or lojas.Navegador(intervalo)
     pasta_debug = pasta_debug or _caminho("debug")
     problemas = 0
+    ultima: Dict[str, Union[bytes, str]] = {}
+
+    def lendo(url: str) -> Union[bytes, str]:
+        # Guarda a última página lida, para salvar sem pedir de novo à loja
+        ultima["corpo"] = buscar(url)
+        return ultima["corpo"]
     paginas = [
-        ("Locomotiva, usados", lojas.LOCOMOTIVA_BASE + lojas.LOCOMOTIVA_LISTAS["usados"],
-         lambda: lojas.listar_locomotiva(buscar, 1, ["usados"])),
-        ("Locomotiva, novos", lojas.LOCOMOTIVA_BASE + lojas.LOCOMOTIVA_LISTAS["novos"],
-         lambda: lojas.listar_locomotiva(buscar, 1, ["novos"])),
-        ("Sebo Mosaico", lojas.sebo_url(1),
-         lambda: lojas.listar_sebo(buscar, 1)),
+        ("Locomotiva, usados",
+         lambda: lojas.listar_locomotiva(lendo, 1, ["usados"], avisar_no_limite=False)),
+        ("Locomotiva, novos",
+         lambda: lojas.listar_locomotiva(lendo, 1, ["novos"], avisar_no_limite=False)),
+        ("Sebo Mosaico", lambda: lojas.listar_sebo(lendo, 1, avisar_no_limite=False)),
     ]
-    for nome, url, ler in paginas:
+    for nome, ler in paginas:
         print(f"{nome}: abrindo a primeira página...", flush=True)
+        ultima.clear()
         try:
             itens = list(ler())
         except Exception as erro:
@@ -423,17 +439,22 @@ def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional
                         fim=True)
         for a in itens[:3]:
             print(f"   {a.preco:>8.2f}  {a.info.artista} | {a.info.album} | {a.info.estado}")
-        # Guarda a página para conferir a leitura quando algo parecer errado
+        if itens:
+            continue
+        problemas += 1
+        # Guarda a página para conferir a leitura (só quando não achou nenhum CD)
         os.makedirs(pasta_debug, exist_ok=True)
         arquivo = os.path.join(pasta_debug, nome.replace(", ", "-").replace(" ", "-") + ".html")
+        if "corpo" not in ultima:
+            print(f"   A loja não respondeu; não tenho página para guardar em {arquivo}.")
+            continue
         try:
+            corpo = ultima["corpo"]
             with open(arquivo, "wb") as f:
-                f.write(buscar(url))
-        except Exception:
-            pass
-        if not itens:
-            problemas += 1
+                f.write(corpo if isinstance(corpo, bytes) else corpo.encode("utf-8"))
             print(f"   Guardei a página em {arquivo}. Me mande esse arquivo.")
+        except Exception as erro:
+            print(f"   Não consegui guardar a página em {arquivo} ({erro}).")
     return problemas
 
 
@@ -450,11 +471,13 @@ def main(argv: Optional[List[str]] = None) -> int:
                    help="lê só uma das lojas (a planilha sai com -so-sebo ou -so-locomotiva no nome)")
     args = p.parse_args(argv)
     if args.comando == "teste":
-        return 1 if teste() else 0
+        # O teste funciona sem config.json: usa o intervalo padrão
+        config = ler_config(args.config) if args.config or os.path.exists(_caminho("config.json")) else {}
+        return 1 if teste(intervalo=float(config.get("intervalo_entre_paginas_segundos", 2.0))) else 0
+    config = ler_config(args.config)
     if args.comando == "ouvidos":
         if not args.planilha:
             p.error("diga qual planilha: python -m garimpo ouvidos saidas/cds-AAAA-MM-DD.xlsx")
-        config = ler_config(args.config)
         pasta_musica = _caminho(config.get("musica", {}).get("pasta", "musica"))
         tocadas = musica.vezes_tocadas(pasta_musica)
         if not tocadas:
@@ -463,7 +486,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         n = planilha.acrescentar_ouvidos(args.planilha, tocadas)
         print(f"Pronto: {n} CDs ganharam a coluna Vezes que você ouviu o artista em {args.planilha}")
         return 0
-    rodar(ler_config(args.config), completa=args.completa, so=args.so)
+    rodar(config, completa=args.completa, so=args.so)
     return 0
 
 
