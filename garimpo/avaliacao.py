@@ -1,6 +1,8 @@
 """Diz se o preço de cada anúncio está bom e cruza com a wishlist e a coleção."""
 from __future__ import annotations
 
+import re
+
 import bisect
 import csv
 from dataclasses import dataclass, field
@@ -157,6 +159,7 @@ class Desejo:
     notas: str = ""
     linha: int = 0
     achados: List[Anuncio] = field(default_factory=list)
+    ja_tem: bool = False            # o CD já está no colecao.csv
 
 
 def ler_wishlist(caminho: str) -> List[Desejo]:
@@ -188,27 +191,36 @@ def ler_colecao(caminho: str) -> List[Tuple[str, str]]:
     return itens
 
 
-def _parecido(a: str, b: str, minimo: float) -> bool:
+def _parecido(a: str, b: str, minimo: float, cortado: bool = True) -> bool:
     if not a or not b:
         return False
     if a == b:
         return True
     # Títulos cortados pela loja ("Live In Chicag")
     menor, maior = sorted((a, b), key=len)
-    if len(menor) >= 8 and maior.startswith(menor):
+    if cortado and len(menor) >= 8 and maior.startswith(menor):
         return True
     return SequenceMatcher(None, a, b).ratio() >= minimo
+
+
+_JUNTOS = re.compile(r"\s*(?:\+|&|/|,|;|\bfeat\b\.?|\bft\b\.?|\bfeaturing\b|\bwith\b|\bvs\b\.?|\bx\b)\s*", re.I)
 
 
 def mesmo_artista(a: str, b: str) -> bool:
     na, nb = normalizar(a), normalizar(b)
     if not na or not nb:
         return False
-    if _parecido(na, nb, 0.85):
+    # Nomes curtos precisam ser quase iguais: "Green Day" não é "Green Gay"
+    if _parecido(na, nb, 0.85 if min(len(na), len(nb)) >= 10 else 0.93, cortado=False):
         return True
-    # "BRUNO MARS + ANDERSON PAAK" contém "bruno mars"
-    curto, longo = sorted((na, nb), key=len)
-    return len(curto) >= 4 and f" {curto} " in f" {longo} "
+    # Parcerias: "BRUNO MARS + ANDERSON PAAK" tem "Bruno Mars", mas "The White Stripes"
+    # não tem "White" e "The Garbage And The Flowers" não é "Garbage"
+    (curto, _), (longo, longo_cru) = sorted(((na, a), (nb, b)), key=lambda t: len(t[0]))
+    partes = [normalizar(p) for p in _JUNTOS.split(longo_cru)]
+    if len(partes) > 1 and any(p == curto for p in partes):
+        return True
+    # "Elvis Costello And The Attractions" é Elvis Costello (só com nome de duas palavras ou mais)
+    return " " in curto and longo.startswith(curto + " and ")
 
 
 def mesmo_cd(artista: str, album: str, anuncio: Anuncio) -> bool:
@@ -226,9 +238,20 @@ def mesmo_cd(artista: str, album: str, anuncio: Anuncio) -> bool:
     return len(album_n) >= 4 and _parecido(album_n, album_b, 0.93)
 
 
+def marcar_ja_tem(desejos: List[Desejo], colecao: List[Tuple[str, str]]) -> None:
+    """Desejos que você já comprou (estão no colecao.csv) não viram oferta."""
+    for d in desejos:
+        d.ja_tem = bool(d.artista.strip()) and any(
+            mesmo_artista(art, d.artista) and _parecido(normalizar(alb), normalizar(d.album), 0.85)
+            for art, alb in colecao)
+
+
 def casar_wishlist(desejos: List[Desejo], anuncios: Iterable[Anuncio]) -> None:
     disponiveis = [a for a in anuncios if a.disponivel]
     for d in desejos:
+        if d.ja_tem:
+            d.achados = []
+            continue
         d.achados = [a for a in disponiveis if mesmo_cd(d.artista, d.album, a)
                      and (d.estado == "qualquer" or classe_estado(a.info.estado) == d.estado
                           or d.estado not in ("usado", "novo"))]

@@ -126,6 +126,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         _caminho("wishlist.csv")) else []
     colecao = avaliacao.ler_colecao(_caminho("colecao.csv")) if os.path.exists(
         _caminho("colecao.csv")) else []
+    avaliacao.marcar_ja_tem(desejos, colecao)
     avaliacao.casar_wishlist(desejos, anuncios)
     curtidos = avaliacao.artistas_que_voce_curte(desejos, colecao)
 

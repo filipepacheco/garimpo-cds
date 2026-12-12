@@ -138,6 +138,28 @@ class TestWishlist(unittest.TestCase):
         c = self.anuncio("CD SONIC YOUTH - DAYDREAM NATION (NOVO/LACRADO/IMP)")
         self.assertTrue(avaliacao.mesmo_cd("", "Daydeam Nation", c))
 
+    def test_artistas_parecidos_nao_sao_o_mesmo(self):
+        m = avaliacao.mesmo_artista
+        for curte, loja in [("The White Stripes", "WHITE"), ("Massive Attack", "ATTACK"),
+                            ("Garbage", "THE GARBAGE AND THE FLOWERS"), ("Green Day", "Green Gay"),
+                            ("Cigarettes After Sex", "THE CIGARETTES"), ("Timbaland", "TIMBALADA"),
+                            ("Los Hermanos", "LOS HERMANOS NATURALES"), ("Death Cab For Cutie", "DEATH")]:
+            self.assertFalse(m(curte, loja), (curte, loja))
+        for curte, loja in [("Bruno Mars", "BRUNO MARS + ANDERSON PAAK"), ("The Beatles", "BEATLES"),
+                            ("Marcos Valle", "Marcos Valle/ali Shaheed Muhammad & Adrian Younge"),
+                            ("Elvis Costello", "ELVIS COSTELLO AND THE ATTRACTIONS"),
+                            ("Jesus And Mary Chain", "The Jesus & Mary Chain")]:
+            self.assertTrue(m(curte, loja), (curte, loja))
+
+    def test_wishlist_que_voce_ja_tem(self):
+        desejos = [avaliacao.Desejo("Sonic Youth", "Evol"), avaliacao.Desejo("Sonic Youth", "Sister")]
+        avaliacao.marcar_ja_tem(desejos, [("Sonic Youth", "EVOL")])
+        avaliacao.casar_wishlist(desejos, [self.anuncio("CD SONIC YOUTH - EVOL (USADO)"),
+                                           self.anuncio("CD SONIC YOUTH - SISTER (USADO)")])
+        self.assertTrue(desejos[0].ja_tem)
+        self.assertEqual(desejos[0].achados, [])
+        self.assertEqual(len(desejos[1].achados), 1)
+
     def test_arquivos_da_planilha_antiga(self):
         raiz = os.path.dirname(AQUI)
         desejos = avaliacao.ler_wishlist(os.path.join(raiz, "wishlist.csv"))
@@ -207,6 +229,20 @@ class TestRodada(unittest.TestCase):
         achados = [r for r in compra.iter_rows(min_row=1, values_only=True)
                    if r[0] == "Radiohead"]
         self.assertEqual(achados, [])   # o Kid A está esgotado
+
+    def test_mesmo_anuncio_aparece_uma_vez(self):
+        with open(self.wishlist, "a", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerow(["", "Antics", "qualquer", "50", "repetido sem artista"])
+        loco = fixture("locomotiva_p1.html")
+        sebo = fixture("sebo_p1.html")
+        with mock.patch.object(cli, "_caminho", self.caminho):
+            saida = cli.rodar(self.config, buscador({"cds-usados-ct-434a0?pageNum=1&": loco,
+                                                     "cds/?sort_by": sebo}),
+                              "2026-12-13", self.pasta, self.pasta)
+        compra = load_workbook(saida)["Compra do mês"]
+        links = [compra.cell(row=r, column=16).hyperlink.target
+                 for r in range(6, compra.max_row + 1) if compra.cell(row=r, column=16).hyperlink]
+        self.assertEqual(len(links), len(set(links)), links)
 
     def test_confere_estoque_na_pagina_do_produto(self):
         import sqlite3

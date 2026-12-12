@@ -112,11 +112,14 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
     ]
     aba = _Aba(ws, colunas_desejo, linha_inicial=5)
     ofertas = []
+    ja_na_lista = set()     # o mesmo anúncio pode casar com duas linhas da wishlist
     for i, d in enumerate(desejos):
-        if not d.achados:
+        livres = [a for a in d.achados if (a.loja, a.id) not in ja_na_lista]
+        if not livres:
             continue
-        melhores = sorted(d.achados, key=lambda a: _ordem(a, avaliacoes[(a.loja, a.id)],
-                                                          fretes.get(a.loja, 0) or 0))
+        melhores = sorted(livres, key=lambda a: _ordem(a, avaliacoes[(a.loja, a.id)],
+                                                       fretes.get(a.loja, 0) or 0))
+        ja_na_lista.add((melhores[0].loja, melhores[0].id))
         ofertas.append((d, i, melhores[0], len(melhores) - 1))
     ofertas.sort(key=lambda t: _ordem(t[2], avaliacoes[(t[2].loja, t[2].id)],
                                       fretes.get(t[2].loja, 0) or 0))
@@ -229,7 +232,8 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
                           NOMES_LOJAS[a.loja], av.rotulo, d.preco_planilha, d.notas, "Abrir"],
                          rotulo=av.rotulo, link=a.url)
         else:
-            aba.escrever([d.artista, d.album, "Não está à venda", None, None, None,
+            aba.escrever([d.artista, d.album, "Já está na coleção" if d.ja_tem else "Não está à venda",
+                          None, None, None,
                           d.preco_planilha, d.notas, None])
     aba.fechar()
 
