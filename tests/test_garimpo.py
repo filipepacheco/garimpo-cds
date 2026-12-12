@@ -110,6 +110,36 @@ class TestLojas(unittest.TestCase):
         self.assertTrue(any("Canção de João" in a.titulo for a in itens),
                         [a.titulo for a in itens])
 
+    def test_sebo_passa_do_limite_de_10_mil(self):
+        # A loja só mostra os primeiros N de uma lista; o resto vem lendo do mais antigo
+        import json as _json
+        from urllib.parse import parse_qs, urlsplit
+        produtos = [f"cd-artista-{i}-album-{i}-nacional-seminovo" for i in range(14)]  # mais novo primeiro
+
+        def pagina(itens):
+            blocos = "".join(
+                f'<div class="item-product"><a href="https://www.sebomosaico.com.br/produtos/{p}/">'
+                f'<h6>CD - Artista {p.split("-")[2]} - Album - Nacional - Seminovo</h6>'
+                f'<span>R$10,00</span></a></div>' for p in itens)
+            return _json.dumps({"html": f"<section>{blocos}</section>"}).encode()
+
+        def buscar(url):
+            q = parse_qs(urlsplit(url).query)
+            n = int(q["limit"][0])
+            partes = urlsplit(url).path.strip("/").split("/")
+            pag = int(partes[2]) if len(partes) > 2 else 1
+            ordem = produtos if q["sort_by"][0] == "created-descending" else produtos[::-1]
+            visiveis = ordem[:8]          # limite da loja neste teste
+            return pagina(visiveis[(pag - 1) * n: pag * n])
+
+        with mock.patch.object(lojas, "SEBO_LIMITE_DA_LISTA", 8), mock.patch("builtins.print"):
+            with mock.patch("garimpo.lojas.sebo_url",
+                            lambda p, por=100, ordem="created-descending":
+                            f"https://www.sebomosaico.com.br/cds/page/{p}/?results_only=true"
+                            f"&limit=2&sort_by={ordem}"):
+                itens = list(lojas.listar_sebo(buscar, 50))
+        self.assertEqual(sorted(a.id for a in itens), sorted(produtos))
+
     def test_pagina_real_da_locomotiva(self):
         html = fixture("locomotiva_real_usados.html")
         c = lojas.ler_cartoes(html, lojas.LOCOMOTIVA_BASE, lojas._ID_LOCOMOTIVA)

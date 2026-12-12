@@ -251,13 +251,19 @@ SEBO_BASE = "https://www.sebomosaico.com.br/"
 _ID_SEBO = re.compile(r"/produtos/([a-z0-9-]+)/?", re.I)
 
 
-def sebo_url(pagina: int, por_pagina: int = 100) -> str:
+def sebo_url(pagina: int, por_pagina: int = 100, ordem: str = "created-descending") -> str:
     """Lista de CDs do Sebo. Com por_pagina=100 usa o pedido que a própria loja faz
     ao rolar a página (traz 100 CDs de uma vez, em vez de 20)."""
     caminho = "cds/" if pagina == 1 else f"cds/page/{pagina}/"
     if por_pagina == 20:
-        return f"{SEBO_BASE}{caminho}?sort_by=created-descending"
-    return f"{SEBO_BASE}{caminho}?results_only=true&limit={por_pagina}&sort_by=created-descending"
+        return f"{SEBO_BASE}{caminho}?sort_by={ordem}"
+    return f"{SEBO_BASE}{caminho}?results_only=true&limit={por_pagina}&sort_by={ordem}"
+
+
+# A loja (Nuvemshop) só deixa ver os primeiros 10 mil produtos de uma lista.
+# Passando disso, o scraper lê de novo do mais antigo para o mais novo até encontrar
+# os que já leu: assim cobre até 20 mil CDs.
+SEBO_LIMITE_DA_LISTA = 10000
 
 
 def _html_da_resposta(corpo):
@@ -283,28 +289,36 @@ def _html_da_resposta(corpo):
 def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterator[Anuncio]:
     vistos = set()
     por_pagina = 100
-    for pagina in range(1, max_paginas + 1):
-        try:
-            cartoes = ler_cartoes(_html_da_resposta(buscar(sebo_url(pagina, por_pagina))),
-                                  SEBO_BASE, _ID_SEBO)
-        except PermissionError:
-            if pagina != 1 or por_pagina == 20:
-                raise
-            cartoes = []
-        if pagina == 1 and not cartoes and por_pagina == 100:
-            # Se a loja não aceitar o pedido de 100, volta para as páginas normais de 20
-            por_pagina = 20
-            cartoes = ler_cartoes(_html_da_resposta(buscar(sebo_url(1, 20))), SEBO_BASE, _ID_SEBO)
-        novos = [c for c in cartoes if c["id"] not in vistos]
-        if not novos:
-            break
-        progresso(f"Sebo Mosaico: página {pagina}, {len(vistos) + len(novos)} CDs até agora",
-                  chave="Sebo Mosaico")
-        for c in novos:
-            vistos.add(c["id"])
-            info = ler_titulo_sebo(c["titulo"], c["url"])
-            yield Anuncio("sebo_mosaico", "cds", c["id"], c["titulo"], c["url"],
-                          c["preco"], c["preco_antigo"], c["disponivel"], info)
+    for ordem in ("created-descending", "created-ascending"):
+        if ordem == "created-ascending" and len(vistos) < SEBO_LIMITE_DA_LISTA - por_pagina:
+            break   # a lista acabou antes do limite da loja: já leu tudo
+        nome = "Sebo Mosaico" if ordem == "created-descending" else "Sebo Mosaico, do mais antigo"
+        for pagina in range(1, max_paginas + 1):
+            try:
+                cartoes = ler_cartoes(_html_da_resposta(buscar(sebo_url(pagina, por_pagina, ordem))),
+                                      SEBO_BASE, _ID_SEBO)
+            except PermissionError:
+                if pagina != 1 or por_pagina == 20 or ordem != "created-descending":
+                    raise
+                cartoes = []
+            if pagina == 1 and not cartoes and por_pagina == 100 and ordem == "created-descending":
+                # Se a loja não aceitar o pedido de 100, volta para as páginas normais de 20
+                por_pagina = 20
+                cartoes = ler_cartoes(_html_da_resposta(buscar(sebo_url(1, 20, ordem))),
+                                      SEBO_BASE, _ID_SEBO)
+            novos = [c for c in cartoes if c["id"] not in vistos]
+            if not novos:
+                break   # fim da lista, ou (do mais antigo) chegou nos que já tinha lido
+            progresso(f"{nome}: página {pagina}, {len(vistos) + len(novos)} CDs até agora",
+                      chave="Sebo Mosaico")
+            for c in novos:
+                vistos.add(c["id"])
+                info = ler_titulo_sebo(c["titulo"], c["url"])
+                yield Anuncio("sebo_mosaico", "cds", c["id"], c["titulo"], c["url"],
+                              c["preco"], c["preco_antigo"], c["disponivel"], info)
+    if len(vistos) >= 2 * SEBO_LIMITE_DA_LISTA - por_pagina:
+        progresso("  Sebo Mosaico: a loja tem mais de 20 mil CDs; alguns do meio ficaram de fora",
+                  fim=True, chave="Sebo Mosaico")
 
 
 _ESGOTADO_NA_PAGINA = re.compile(r"produto\s+esgotado|sem\s+estoque|indispon[ií]vel", re.I)
