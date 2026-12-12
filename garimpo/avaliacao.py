@@ -1,10 +1,10 @@
 """Diz se o preço de cada anúncio está bom e cruza com a wishlist e a coleção."""
 from __future__ import annotations
 
-import re
-
 import bisect
 import csv
+import io
+import re
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Dict, Iterable, List, Optional, Tuple
@@ -161,32 +161,60 @@ class Desejo:
     ja_tem: bool = False            # o CD já está no colecao.csv
 
 
+def _linhas_csv(caminho: str) -> List[Dict[str, str]]:
+    """Lê um CSV salvo à mão no Excel ou no Numbers.
+
+    O Excel em português separa as colunas com ";" e pode salvar em Windows-1252;
+    o "CSV UTF-8" dele começa com um BOM. Os três jeitos funcionam aqui.
+    """
+    with open(caminho, "rb") as f:
+        bruto = f.read()
+    try:
+        texto = bruto.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        texto = bruto.decode("cp1252")
+    primeira = texto.split("\n", 1)[0]
+    separador = ";" if primeira.count(";") > primeira.count(",") else ","
+    leitor = csv.DictReader(io.StringIO(texto, newline=""), delimiter=separador)
+    if leitor.fieldnames:
+        leitor.fieldnames = [(c or "").strip().lower() for c in leitor.fieldnames]
+    return list(leitor)
+
+
+def _preco_da_planilha(texto: str) -> Optional[float]:
+    """"28", "28,50", "R$ 1.234,56" ou "28.5"; o resto (como "#VALUE!") fica vazio."""
+    t = re.sub(r"[^\d,.]", "", texto or "")
+    if "," in t:
+        t = t.replace(".", "").replace(",", ".")
+    try:
+        return float(t) if t else None
+    except ValueError:
+        return None
+
+
 def ler_wishlist(caminho: str) -> List[Desejo]:
     desejos = []
-    with open(caminho, newline="", encoding="utf-8") as f:
-        for i, linha in enumerate(csv.DictReader(f), start=2):
-            album = (linha.get("album") or "").strip()
-            if not album:
-                continue
-            preco = (linha.get("preco_planilha_antiga") or "").replace(",", ".").strip()
-            desejos.append(Desejo(
-                artista=(linha.get("artista") or "").strip(),
-                album=album,
-                estado=(linha.get("estado") or "qualquer").strip().lower() or "qualquer",
-                preco_planilha=float(preco) if preco else None,
-                notas=(linha.get("notas") or "").strip(),
-                linha=i,
-            ))
+    for i, linha in enumerate(_linhas_csv(caminho), start=2):
+        album = (linha.get("album") or "").strip()
+        if not album:
+            continue
+        desejos.append(Desejo(
+            artista=(linha.get("artista") or "").strip(),
+            album=album,
+            estado=(linha.get("estado") or "qualquer").strip().lower() or "qualquer",
+            preco_planilha=_preco_da_planilha(linha.get("preco_planilha_antiga") or ""),
+            notas=(linha.get("notas") or "").strip(),
+            linha=i,
+        ))
     return desejos
 
 
 def ler_colecao(caminho: str) -> List[Tuple[str, str]]:
     itens = []
-    with open(caminho, newline="", encoding="utf-8") as f:
-        for linha in csv.DictReader(f):
-            album = (linha.get("album") or "").strip()
-            if album:
-                itens.append(((linha.get("artista") or "").strip(), album))
+    for linha in _linhas_csv(caminho):
+        album = (linha.get("album") or "").strip()
+        if album:
+            itens.append(((linha.get("artista") or "").strip(), album))
     return itens
 
 
