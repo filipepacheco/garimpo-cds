@@ -98,6 +98,18 @@ class TestLojas(unittest.TestCase):
         self.assertEqual(len(itens), 4)
         self.assertEqual(len(buscar.chamadas), 2)  # sem cair nas páginas de 20
 
+    def test_sebo_acentos_sem_troca(self):
+        import json as _json
+        import warnings
+        html = fixture("sebo_p1.html").decode("utf-8").replace("Kid A", "Canção de João", 1)
+        corpo = _json.dumps({"html": html}, ensure_ascii=False).encode("utf-8")
+        buscar = buscador({"cds/?results_only=true&limit=100": corpo})
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            itens = list(lojas.listar_sebo(buscar, 5))
+        self.assertTrue(any("Canção de João" in a.titulo for a in itens),
+                        [a.titulo for a in itens])
+
     def test_pagina_real_da_locomotiva(self):
         html = fixture("locomotiva_real_usados.html")
         c = lojas.ler_cartoes(html, lojas.LOCOMOTIVA_BASE, lojas._ID_LOCOMOTIVA)

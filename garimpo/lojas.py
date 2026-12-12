@@ -260,16 +260,21 @@ def sebo_url(pagina: int, por_pagina: int = 100) -> str:
     return f"{SEBO_BASE}{caminho}?results_only=true&limit={por_pagina}&sort_by=created-descending"
 
 
-def _html_da_resposta(corpo) -> bytes:
-    """O pedido de 100 por vez responde um JSON com o HTML dentro, no campo "html"."""
-    if isinstance(corpo, str):
-        corpo = corpo.encode("utf-8")
-    inicio = corpo.lstrip()[:1]
-    if inicio == b"{":
+def _html_da_resposta(corpo):
+    """O pedido de 100 por vez responde um JSON com o HTML dentro, no campo "html".
+    Devolve texto já decodificado como UTF-8 sempre que der, para o BeautifulSoup
+    não ter que adivinhar a codificação (e trocar acentos por \ufffd)."""
+    if isinstance(corpo, bytes):
         try:
-            dados = json.loads(corpo.decode("utf-8", "replace"))
+            corpo = corpo.decode("utf-8")
+        except UnicodeDecodeError:
+            return corpo          # bytes de outra codificação: o BeautifulSoup lê o charset
+    inicio = corpo.lstrip()[:1]
+    if inicio == "{":
+        try:
+            dados = json.loads(corpo)
             if isinstance(dados, dict) and isinstance(dados.get("html"), str):
-                return dados["html"].encode("utf-8")
+                return dados["html"]
         except ValueError:
             pass
     return corpo
@@ -289,7 +294,7 @@ def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterato
         if pagina == 1 and not cartoes and por_pagina == 100:
             # Se a loja não aceitar o pedido de 100, volta para as páginas normais de 20
             por_pagina = 20
-            cartoes = ler_cartoes(buscar(sebo_url(1, 20)), SEBO_BASE, _ID_SEBO)
+            cartoes = ler_cartoes(_html_da_resposta(buscar(sebo_url(1, 20))), SEBO_BASE, _ID_SEBO)
         novos = [c for c in cartoes if c["id"] not in vistos]
         if not novos:
             break
