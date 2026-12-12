@@ -229,6 +229,8 @@ class TestRodada(unittest.TestCase):
         os.makedirs(os.path.join(pasta, "Spotify Account Data"))
         faixas = {str(i): {"Artist": "Bloc Party", "Play Count": 3} for i in range(4)}
         faixas["9"] = {"Artist": "Podcast X", "Podcast": True, "Play Count": 99}
+        faixas["10"] = {"Artist": "Nirvana", "Album Artist": "Various Artists",
+                        "Compilation": True}
         with open(os.path.join(pasta, "Biblioteca.xml"), "wb") as f:
             plistlib.dump({"Tracks": faixas}, f)
         historico = [{"artistName": "Bloc Party", "msPlayed": 200000}] * 5 + \
@@ -248,9 +250,18 @@ class TestRodada(unittest.TestCase):
         pontos, nomes, avisos = musica.artistas_ouvidos(self._exportacoes_de_musica())
         self.assertEqual(avisos, [])
         self.assertEqual(pontos["bloc party"], 4 * (1 + 3) + 5)  # biblioteca + plays de 30s ou mais
-        self.assertEqual(pontos["nirvana"], 2)
+        self.assertEqual(pontos["nirvana"], 3)  # coletânea conta para o artista da faixa
+        self.assertNotIn("various artists", pontos)
         self.assertNotIn(normalizar("Podcast X"), pontos)
         self.assertEqual(musica.principais(pontos, nomes, 10, 300), ["Bloc Party"])
+
+    def test_favoritas_valem_mais(self):
+        import plistlib
+        from garimpo import musica
+        caminho = os.path.join(self.pasta, "b.xml")
+        with open(caminho, "wb") as f:
+            plistlib.dump({"Tracks": {"1": {"Artist": "Sade", "Loved": True}}}, f)
+        self.assertEqual(musica.ler_apple_music(caminho)["Sade"], 6)
 
     def test_artistas_ouvidos_entram_nos_achados(self):
         self._exportacoes_de_musica()

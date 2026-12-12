@@ -13,10 +13,13 @@ import glob
 import json
 import os
 import plistlib
+import re
 from collections import Counter
 from typing import Dict, List, Tuple
 
 from .titulo import normalizar
+
+_VARIOS = re.compile(r"^\s*(various artists|v[aá]rios artistas|v\.?a\.?)\s*$", re.I)
 
 # Uma música conta como ouvida no Spotify a partir de 30 segundos
 _MS_MINIMO = 30_000
@@ -27,11 +30,18 @@ def ler_apple_music(caminho: str) -> Counter:
         dados = plistlib.load(f)
     contagem: Counter = Counter()
     for faixa in (dados.get("Tracks") or {}).values():
-        artista = faixa.get("Album Artist") or faixa.get("Artist") or ""
-        if not artista.strip() or faixa.get("Podcast") or faixa.get("Movie"):
+        artista = faixa.get("Album Artist") or ""
+        # Em coletâneas o artista do álbum é "Various Artists": vale o da faixa
+        if not artista.strip() or faixa.get("Compilation") or _VARIOS.match(artista):
+            artista = faixa.get("Artist") or ""
+        if not artista.strip() or _VARIOS.match(artista) or faixa.get("Podcast") \
+                or faixa.get("Movie"):
             continue
-        # Estar na biblioteca já conta 1; cada vez que tocou soma mais 1
-        contagem[artista.strip()] += 1 + int(faixa.get("Play Count") or 0)
+        # Estar na biblioteca já conta 1; cada vez que tocou soma mais 1; favorita soma 5
+        pontos = 1 + int(faixa.get("Play Count") or 0)
+        if faixa.get("Loved") or faixa.get("Favorited"):
+            pontos += 5
+        contagem[artista.strip()] += pontos
     return contagem
 
 
