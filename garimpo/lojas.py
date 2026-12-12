@@ -212,7 +212,8 @@ def _numero_do_produto(id_: str) -> Optional[int]:
 
 
 def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
-                      listas: Optional[List[str]] = None) -> Iterator[Anuncio]:
+                      listas: Optional[List[str]] = None,
+                      chave: str = "Locomotiva") -> Iterator[Anuncio]:
     for lista in listas or list(LOCOMOTIVA_LISTAS):
         caminho = LOCOMOTIVA_LISTAS[lista]
         vistos = set()
@@ -228,7 +229,7 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
             if not novos:
                 break
             progresso(f"Locomotiva, {lista}: página {pagina}, {len(vistos) + len(novos)} CDs até agora",
-                      chave="Locomotiva")
+                      chave=chave)
             for c in novos:
                 vistos.add(c["id"])
                 numero = _numero_do_produto(c["id"])
@@ -236,7 +237,7 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                         and numero > anterior + _SALTO_DOS_ESGOTADOS):
                     esgotados = True
                     progresso(f"  Locomotiva, {lista}: esgotados a partir da página {pagina}",
-                              fim=True, chave="Locomotiva")
+                              fim=True, chave=chave)
                 if numero is not None:
                     anterior = numero
                 info = ler_titulo_locomotiva(c["titulo"])
@@ -359,23 +360,37 @@ class Navegador:
         return self._robots[raiz].can_fetch(AGENTE, url)
 
     def __call__(self, url: str) -> bytes:
+        return self._pedir(url, "")
+
+    def canal(self, nome: str) -> Callable[[str], bytes]:
+        """Outra fila na mesma loja: com dois canais, a loja recebe até duas páginas
+        por vez, cada canal no seu ritmo (usados e novos da Locomotiva juntos)."""
+        return lambda url: self._pedir(url, nome)
+
+    def _pedir(self, url: str, canal: str) -> bytes:
         partes = urlsplit(url)
         raiz = f"{partes.scheme}://{partes.netloc}"
-        trava, sessao = self._da_loja(raiz)
-        with trava:   # uma página por vez em cada loja
-            return self._buscar(raiz, sessao, url)
+        with self._trava_geral:
+            rp_pronto = raiz in self._robots
+        if not rp_pronto:
+            trava_raiz, sessao_raiz = self._da_loja(raiz)
+            with trava_raiz:
+                self._permitido(raiz, sessao_raiz, url)
+        trava, sessao = self._da_loja(raiz + "#" + canal if canal else raiz)
+        with trava:   # uma página por vez em cada canal de cada loja
+            return self._buscar(raiz, raiz + "#" + canal if canal else raiz, sessao, url)
 
-    def _buscar(self, raiz: str, sessao, url: str) -> bytes:
+    def _buscar(self, raiz: str, fila: str, sessao, url: str) -> bytes:
         if not self._permitido(raiz, sessao, url):
             raise PermissionError(f"O robots.txt da loja não libera {url}")
-        espera = self.intervalo - (time.monotonic() - self._ultima.get(raiz, 0.0))
+        espera = self.intervalo - (time.monotonic() - self._ultima.get(fila, 0.0))
         if espera > 0:
             time.sleep(espera)
         ultimo_erro = None
         for tentativa in range(3):
             try:
                 resp = sessao.get(url, timeout=45)
-                self._ultima[raiz] = time.monotonic()
+                self._ultima[fila] = time.monotonic()
                 if resp.status_code == 404:
                     return b""
                 resp.raise_for_status()

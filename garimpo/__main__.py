@@ -34,8 +34,17 @@ def coletar(buscar: Callable[[str], bytes], max_paginas: int,
             ao_ler: Optional[Callable[[lojas.Anuncio], None]] = None) -> List[lojas.Anuncio]:
     """Lê as duas lojas ao mesmo tempo, cada uma no seu ritmo.
     Cada CD lido passa por ao_ler na hora (nesta thread), para ser guardado."""
-    lojas_a_ler = [("Locomotiva", lambda: lojas.listar_locomotiva(buscar, max_paginas)),
-                   ("Sebo Mosaico", lambda: lojas.listar_sebo(buscar, max_paginas))]
+    def canal(nome):
+        # Com o Navegador, usados e novos da Locomotiva têm cada um sua fila
+        return buscar.canal(nome) if hasattr(buscar, "canal") else buscar
+
+    lojas_a_ler = [
+        ("Locomotiva usados",
+         lambda: lojas.listar_locomotiva(canal("usados"), max_paginas, ["usados"], chave="Locomotiva usados")),
+        ("Locomotiva novos",
+         lambda: lojas.listar_locomotiva(canal("novos"), max_paginas, ["novos"], chave="Locomotiva novos")),
+        ("Sebo Mosaico", lambda: lojas.listar_sebo(buscar, max_paginas)),
+    ]
     fila: "queue.Queue" = queue.Queue(maxsize=2000)
     FIM, INTERROMPIDO = object(), object()
 

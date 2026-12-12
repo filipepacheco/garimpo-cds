@@ -40,7 +40,7 @@ O histórico fica em `dados/historico.sqlite`, então a comparação melhora a c
    .venv/bin/python -m garimpo teste
    ```
    Se alguma lista aparecer com 0 CDs, ele guarda a página em `debug/`. Me mande esse arquivo que eu ajusto a leitura.
-4. **Rode de verdade.** As duas lojas são lidas ao mesmo tempo, mas cada uma recebe no máximo uma página a cada 2 segundos, para não pesar nelas (`intervalo_entre_paginas_segundos` no config.json). No fim o scraper mostra quanto tempo cada loja e a conferência de estoque levaram:
+4. **Rode de verdade.** As duas lojas são lidas ao mesmo tempo, e na Locomotiva os usados e os novos também. Cada lista recebe no máximo uma página a cada 2 segundos (a Locomotiva, até duas páginas por vez) (`intervalo_entre_paginas_segundos` no config.json). No fim o scraper mostra quanto tempo cada loja e a conferência de estoque levaram:
    ```bash
    .venv/bin/python -m garimpo rodar
    ```

@@ -157,8 +157,13 @@ class TestLojas(unittest.TestCase):
         sessao = Sessao()
         nav = lojas.Navegador(0.2, sessao=sessao)
         inicio = time.monotonic()
+        usados, novos = nav.canal("usados"), nav.canal("novos")
         threads = [threading.Thread(target=lambda h=h: [nav(f"https://{h}/p{i}") for i in range(3)])
                    for h in ("loja-a.test", "loja-b.test")]
+        # Dois canais na mesma loja também andam juntos
+        threads += [threading.Thread(target=lambda b=b: [b(f"https://loja-c.test/{id(b)}/{i}")
+                                                         for i in range(3)])
+                    for b in (usados, novos)]
         for t in threads:
             t.start()
         for t in threads:
@@ -169,6 +174,7 @@ class TestLojas(unittest.TestCase):
             tempos = [t for h, t in sessao.pedidos if h == host]
             self.assertEqual(len(tempos), 3)
             self.assertTrue(all(b - a >= 0.19 for a, b in zip(tempos, tempos[1:])), tempos)
+        self.assertEqual(len([h for h, _ in sessao.pedidos if h == "loja-c.test"]), 6)
 
     def test_titulo_escapado_duas_vezes(self):
         html = (b'<div><a href="/produtos/cd-blackmores-night/"><h6>CD - Blackmore&amp;#39;s Night'
