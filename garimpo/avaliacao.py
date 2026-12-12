@@ -251,6 +251,25 @@ def filtro_de_artistas(nomes: List[str]):
     return curte
 
 
+def casar_albuns(albuns: List[Tuple[str, str, int]], anuncios: Iterable[Anuncio],
+                 colecao: List[Tuple[str, str]], fora: set) -> List[Tuple[str, str, int, List[Anuncio]]]:
+    """Para cada álbum que você ouve, os anúncios à venda dele que você ainda não tem."""
+    por_inicio: Dict[str, List[Anuncio]] = {}
+    for a in anuncios:
+        if a.disponivel and (a.loja, a.id) not in fora:
+            por_inicio.setdefault(normalizar(a.info.artista)[:3], []).append(a)
+    saida = []
+    for artista, album, pontos in albuns:
+        if any(mesmo_artista(art, artista) and _parecido(normalizar(alb), normalizar(album), 0.85)
+               for art, alb in colecao):
+            continue
+        candidatos = por_inicio.get(normalizar(artista)[:3], [])
+        achados = [a for a in candidatos if mesmo_cd(artista, album, a)]
+        if achados:
+            saida.append((artista, album, pontos, achados))
+    return saida
+
+
 def artistas_que_voce_curte(desejos: List[Desejo], colecao: List[Tuple[str, str]]) -> List[str]:
     nomes = [d.artista for d in desejos if d.artista] + [art for art, _ in colecao if art]
     return sorted({n for n in nomes if normalizar(n)})

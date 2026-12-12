@@ -19,6 +19,11 @@ def fixture(nome):
         return f.read()
 
 
+def musica_albuns(pasta):
+    from garimpo import musica
+    return musica.albuns_ouvidos(os.path.join(pasta, "musica"))
+
+
 def buscador(paginas):
     """Finge a internet: devolve a página certa para cada endereço."""
     chamadas = []
@@ -227,7 +232,9 @@ class TestRodada(unittest.TestCase):
         import plistlib
         pasta = os.path.join(self.pasta, "musica")
         os.makedirs(os.path.join(pasta, "Spotify Account Data"))
-        faixas = {str(i): {"Artist": "Bloc Party", "Play Count": 3} for i in range(4)}
+        faixas = {str(i): {"Artist": "Bloc Party", "Album": "Silent Alarm", "Play Count": 3}
+                  for i in range(4)}
+        faixas["8"] = {"Artist": "Bloc Party", "Album": "Helicopter - Single", "Play Count": 50}
         faixas["9"] = {"Artist": "Podcast X", "Podcast": True, "Play Count": 99}
         faixas["10"] = {"Artist": "Nirvana", "Album Artist": "Various Artists",
                         "Compilation": True}
@@ -249,7 +256,7 @@ class TestRodada(unittest.TestCase):
         from garimpo import musica
         pontos, nomes, avisos = musica.artistas_ouvidos(self._exportacoes_de_musica())
         self.assertEqual(avisos, [])
-        self.assertEqual(pontos["bloc party"], 4 * (1 + 3) + 5)  # biblioteca + plays de 30s ou mais
+        self.assertEqual(pontos["bloc party"], 4 * (1 + 3) + 51 + 5)  # biblioteca + plays de 30s ou mais
         self.assertEqual(pontos["nirvana"], 3)  # coletânea conta para o artista da faixa
         self.assertNotIn("various artists", pontos)
         self.assertNotIn(normalizar("Podcast X"), pontos)
@@ -278,7 +285,13 @@ class TestRodada(unittest.TestCase):
         linhas = list(load_workbook(saida)["Compra do mês"].iter_rows(values_only=True))
         bloc = [r for r in linhas if r[0] == "BLOC PARTY" or r[0] == "Bloc Party"]
         self.assertTrue(bloc, linhas)
-        self.assertEqual(bloc[0][9], 21)
+        # Silent Alarm aparece entre os álbuns que você mais ouve (o single fica de fora)
+        self.assertEqual(musica_albuns(self.pasta), [("Bloc Party", "Silent Alarm", 16)])
+        cabecalho = [i for i, r in enumerate(linhas)
+                     if r[0] == "Álbuns que você mais ouve e ainda não tem em CD"][0]
+        album = [r for r in linhas[cabecalho:cabecalho + 6] if r[1] == "Silent Alarm"]
+        self.assertTrue(album, linhas)
+        self.assertEqual(album[0][9], 16)
 
     def test_guarda_conforme_le(self):
         import sqlite3

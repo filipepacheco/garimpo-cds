@@ -131,8 +131,8 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 
     # Artistas que você mais ouve no Apple Music e no Spotify (pasta musica/)
     cfg_musica = config.get("musica", {})
-    ouvidos, nomes_ouvidos, avisos = musica.artistas_ouvidos(
-        _caminho(cfg_musica.get("pasta", "musica")))
+    pasta_musica = _caminho(cfg_musica.get("pasta", "musica"))
+    ouvidos, nomes_ouvidos, avisos = musica.artistas_ouvidos(pasta_musica)
     for aviso in avisos:
         print(f"  Música: {aviso}")
     if ouvidos:
@@ -142,9 +142,25 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         print(f"  Música: {len(ouvidos)} artistas nas suas exportações, "
               f"{len(mais_ouvidos)} entram como artistas que você curte.")
         curtidos = sorted(set(curtidos) | set(mais_ouvidos))
+    albuns = musica.albuns_ouvidos(pasta_musica, int(cfg_musica.get("minimo_por_album", 15)),
+                                   int(cfg_musica.get("max_albuns", 300)))
+
+    def achar_albuns():
+        fora = {(a.loja, a.id) for d in desejos for a in d.achados}
+        return avaliacao.casar_albuns(albuns, anuncios, colecao, fora)
+    albuns_achados = achar_albuns()
+    if albuns:
+        print(f"  Música: {len(albuns_achados)} dos {len(albuns)} álbuns que você mais ouve "
+              "estão à venda.")
 
     # Confere na página do produto os CDs da Locomotiva que podem ir para a compra do mês
     candidatos = _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos)
+    ja = {(a.loja, a.id) for a in candidatos}
+    for _, _, _, achados in albuns_achados:
+        for a in achados:
+            if a.loja == "locomotiva" and (a.loja, a.id) not in ja:
+                ja.add((a.loja, a.id))
+                candidatos.append(a)
     limite = int(config.get("max_paginas_de_produto", 200))
     if candidatos:
         total = min(len(candidatos), limite)
@@ -166,6 +182,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
             hist.fechar()
         avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
         avaliacao.casar_wishlist(desejos, anuncios)
+        albuns_achados = achar_albuns()
     mudancas = _mudancas(anuncios, anterior, desejos)
 
     discogs_precos: Dict[int, Tuple[Optional[float], Optional[str]]] = {}
@@ -187,7 +204,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 
     saida = os.path.join(pasta_saidas, f"cds-{hoje}.xlsx")
     planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
-                    mudancas, config, discogs_precos, ouvidos)
+                    mudancas, config, discogs_precos, ouvidos, albuns_achados)
 
     disponiveis = sum(1 for d in desejos if d.achados)
     baratos = sum(1 for d in desejos if any(

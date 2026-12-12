@@ -81,7 +81,8 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
            avaliacoes: Dict[Tuple[str, str], Avaliacao], desejos: List[Desejo],
            colecao: List[Tuple[str, str]], curtidos: List[str], mudancas: List[dict],
            config: dict, discogs: Optional[Dict[int, Tuple[Optional[float], Optional[str]]]] = None,
-           ouvidos: Optional[Dict[str, int]] = None) -> None:
+           ouvidos: Optional[Dict[str, int]] = None,
+           albuns: Optional[List[Tuple[str, str, int, List[Anuncio]]]] = None) -> None:
     fretes = config.get("frete_estimado", {})
     orcamento = float(config.get("orcamento_mensal") or 0)
     max_achados = int(config.get("max_achados", 50))
@@ -142,8 +143,36 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         aba.escrever(["Nenhum CD da wishlist à venda nesta rodada."])
     aba.ws.freeze_panes = "A6"
 
-    # Achados de artistas que você curte
+    # Álbuns que você mais ouve e ainda não tem em CD
     linha = aba.linha + 2
+    ws.cell(row=linha, column=1, value="Álbuns que você mais ouve e ainda não tem em CD").font = NEGRITO
+    ws.cell(row=linha + 1, column=1,
+            value="Da sua biblioteca do Apple Music, do mais ouvido para o menos, com a melhor oferta de cada.")
+    colunas_album = [
+        ("Artista", 24, None), ("Álbum", 32, None), ("Loja", 14, None), ("Estado", 9, None),
+        ("Importado", 10, None), ("Preço", 11, "reais"), ("Avaliação", 18, "avaliacao"),
+        ("Abaixo da referência", 11, "pct"), ("Por quê", 48, None),
+        ("Vezes que você ouviu", 11, None), ("Outras ofertas", 9, None), ("Link", 12, "link"),
+    ]
+    aba_albuns = _Aba(ws, colunas_album, linha_inicial=linha + 2)
+    mostrados = set()
+    for artista, album, pontos, achados_album in (albuns or [])[:int(config.get("max_albuns", 40))]:
+        melhores = sorted(achados_album, key=lambda a: _ordem(a, avaliacoes[(a.loja, a.id)],
+                                                              fretes.get(a.loja, 0) or 0))
+        a = melhores[0]
+        av = avaliacoes[(a.loja, a.id)]
+        mostrados.update((x.loja, x.id) for x in achados_album)
+        aba_albuns.escrever([artista, album, NOMES_LOJAS[a.loja], _estado(a),
+                             _sim(a.info.importado), a.preco, av.rotulo,
+                             av.desconto if av.desconto > 0 else None, av.base, pontos,
+                             (len(melhores) - 1) or None, "Abrir"],
+                            rotulo=av.rotulo, link=a.url)
+    if not albuns:
+        aba_albuns.escrever(["Nenhum desses álbuns à venda nesta rodada, ou a pasta musica "
+                             "está vazia."])
+
+    # Achados de artistas que você curte
+    linha = aba_albuns.linha + 2
     ws.cell(row=linha, column=1, value="Achados baratos de artistas que você curte").font = NEGRITO
     ws.cell(row=linha + 1, column=1,
             value="Artistas da sua wishlist, da sua coleção ou que você mais ouve, CDs que você ainda não tem.")
@@ -155,7 +184,7 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         av = avaliacoes[(a.loja, a.id)]
         if not a.disponivel or not av.rotulo.startswith("Barato"):
             continue
-        if (a.loja, a.id) in ids_wishlist or na_colecao(colecao, a):
+        if (a.loja, a.id) in ids_wishlist or (a.loja, a.id) in mostrados or na_colecao(colecao, a):
             continue
         if curte(a.info.artista):
             achados.append(a)

@@ -71,6 +71,8 @@ O scraper soma os artistas da sua música aos da wishlist e da coleção. Os ach
 - **Apple Music:** no app Música do Mac, Arquivo > Biblioteca > Exportar Biblioteca, e salve o `.xml` em `~/garimpo-cds/musica/`. Repita de vez em quando para atualizar.
 - **Spotify:** na página de privacidade da sua conta no site do Spotify, peça para baixar seus dados. O Spotify manda um zip por email em alguns dias. Descompacte dentro de `~/garimpo-cds/musica/`.
 
+A compra do mês também ganha a lista "Álbuns que você mais ouve e ainda não tem em CD": os 300 álbuns mais ouvidos da biblioteca (singles, EPs e coletâneas de vários artistas ficam de fora), com a melhor oferta de cada um nas lojas. Os da sua coleção não aparecem.
+
 Entram os artistas com pelo menos 10 pontos, até 300 (`musica` no config.json). No Apple Music, cada música na biblioteca vale 1 ponto e cada vez que tocou vale mais 1. No Spotify, cada vez que tocou por 30 segundos ou mais vale 1, e um álbum ou artista salvo vale 3.
 
 ## Atualizar

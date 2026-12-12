@@ -45,6 +45,60 @@ def ler_apple_music(caminho: str) -> Counter:
     return contagem
 
 
+_SINGLE = re.compile(r"\s-\s(single|ep)\s*$", re.I)
+
+
+def ler_albuns_apple_music(caminho: str) -> Counter:
+    """Pontos por álbum (artista, álbum), com a mesma conta dos artistas.
+
+    Ficam de fora singles, EPs e coletâneas de vários artistas, que não viram CD para
+    procurar nas lojas.
+    """
+    with open(caminho, "rb") as f:
+        dados = plistlib.load(f)
+    contagem: Counter = Counter()
+    for faixa in (dados.get("Tracks") or {}).values():
+        album = (faixa.get("Album") or "").strip()
+        artista = (faixa.get("Album Artist") or faixa.get("Artist") or "").strip()
+        if not album or not artista or _SINGLE.search(album) or _VARIOS.match(artista) \
+                or faixa.get("Compilation") or faixa.get("Podcast") or faixa.get("Movie"):
+            continue
+        pontos = 1 + int(faixa.get("Play Count") or 0)
+        if faixa.get("Loved") or faixa.get("Favorited"):
+            pontos += 5
+        contagem[(artista, album)] += pontos
+    return contagem
+
+
+_EDICAO = re.compile(r"\s*[\(\[][^\)\]]*(deluxe|remaster|edition|edição|anniversary|expanded|"
+                     r"version|bonus|special)[^\)\]]*[\)\]]", re.I)
+
+
+def _nome_limpo(album: str) -> str:
+    """Tira "(Deluxe Edition)", "[2004 Remaster]" e afins do nome que aparece na planilha."""
+    return _EDICAO.sub("", album).strip() or album
+
+
+def albuns_ouvidos(pasta: str, minimo: int = 15, maximo: int = 300) -> List[Tuple[str, str, int]]:
+    """Os álbuns que você mais ouve: (artista, álbum, pontos), do mais ouvido para o menos."""
+    pontos: Counter = Counter()
+    nomes: Dict[Tuple[str, str], Tuple[str, str]] = {}
+    if not os.path.isdir(pasta):
+        return []
+    for arq in sorted(glob.glob(os.path.join(pasta, "**", "*.xml"), recursive=True)):
+        try:
+            c = ler_albuns_apple_music(arq)
+        except Exception:
+            continue  # o aviso já sai na leitura dos artistas
+        for (artista, album), n in c.items():
+            k = (normalizar(artista), normalizar(album))
+            if k[0] and k[1]:
+                pontos[k] += n
+                nomes.setdefault(k, (artista, _nome_limpo(album)))
+    ordem = sorted(pontos.items(), key=lambda kv: -kv[1])
+    return [(nomes[k][0], nomes[k][1], n) for k, n in ordem if n >= minimo][:maximo]
+
+
 def ler_spotify(caminho: str) -> Counter:
     with open(caminho, "r", encoding="utf-8") as f:
         dados = json.load(f)
