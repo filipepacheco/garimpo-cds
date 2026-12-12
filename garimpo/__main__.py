@@ -158,13 +158,21 @@ def _ler_esgotados_hoje(pasta_dados: str, hoje: str, a_cada_dias: int, completa:
     return (date.fromisoformat(hoje) - date.fromisoformat(ultima)).days >= a_cada_dias
 
 
-def _guardar_estado(pasta_dados: str, chave: str, valor: str) -> None:
-    caminho = os.path.join(pasta_dados, "estado.json")
+def _estado(pasta_dados: str) -> dict:
     try:
-        with open(caminho, encoding="utf-8") as f:
-            estado = json.load(f)
+        with open(os.path.join(pasta_dados, "estado.json"), encoding="utf-8") as f:
+            return json.load(f)
     except (OSError, ValueError):
-        estado = {}
+        return {}
+
+
+def _data_br(iso: str) -> str:
+    return "/".join(reversed(iso.split("-")))
+
+
+def _guardar_estado(pasta_dados: str, chave: str, valor) -> None:
+    caminho = os.path.join(pasta_dados, "estado.json")
+    estado = _estado(pasta_dados)
     estado[chave] = valor
     with open(caminho, "w", encoding="utf-8") as f:
         json.dump(estado, f, indent=2)
@@ -237,11 +245,34 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         hist.fechar_rodada(rodada, len(anuncios))
         if ler_esgotados:
             _guardar_estado(pasta_dados, "esgotados_da_locomotiva", hoje)
+            _guardar_estado(pasta_dados, "esgotados_da_locomotiva_rodada", rodada)
+        # O que esta rodada não leu (a outra loja, ou os esgotados da Locomotiva fora da
+        # rodada do mês) entra com o último preço guardado, para a planilha sair completa.
+        vistos = {(a.loja, a.id) for a in anuncios}
+        antigos_da_planilha: List[lojas.Anuncio] = []
+        for loja in ("locomotiva", "sebo_mosaico"):
+            leu = loja in lojas_da_rodada
+            if leu and (loja != "locomotiva" or ler_esgotados):
+                continue
+            desde = _estado(pasta_dados).get("esgotados_da_locomotiva_rodada") \
+                if loja == "locomotiva" else None
+            antigos_da_planilha += hist.nao_lidos(rodada, loja, desde, vistos, leu)
+        if antigos_da_planilha:
+            datas = sorted({a.lido_em for a in antigos_da_planilha})
+            print(f"  Mais {len(antigos_da_planilha)} CDs não lidos agora entram na planilha "
+                  f"com o último preço guardado ({_data_br(datas[0])}"
+                  + (f" a {_data_br(datas[-1])}" if len(datas) > 1 else "") + ").")
         anterior = hist.precos_anteriores(rodada, lojas_da_rodada)
         resumo = hist.resumo_por_anuncio()
         antigos = hist.anuncios_antigos_por_chave(rodada)
     finally:
         hist.fechar()
+    lidos_agora = anuncios
+    if antigos_da_planilha:
+        trazidos = {(a.loja, a.id) for a in antigos_da_planilha}
+        antigos = {k: [r for r in rs if (r["loja"], r["id"]) not in trazidos]
+                   for k, rs in antigos.items()}
+        anuncios = anuncios + antigos_da_planilha
 
     avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
 
@@ -278,11 +309,13 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
               "estão à venda.")
 
     # Confere na página do produto os CDs da Locomotiva que podem ir para a compra do mês
-    candidatos = _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos)
+    # Só os lidos agora: os que vieram de uma rodada anterior ficam como estavam
+    candidatos = [a for a in _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos)
+                  if a.lido_em is None]
     ja = {(a.loja, a.id) for a in candidatos}
     for _, _, _, achados in albuns_achados:
         for a in achados:
-            if a.loja == "locomotiva" and (a.loja, a.id) not in ja:
+            if a.loja == "locomotiva" and a.lido_em is None and (a.loja, a.id) not in ja:
                 ja.add((a.loja, a.id))
                 candidatos.append(a)
     limite = int(config.get("max_paginas_de_produto", 30))
@@ -309,7 +342,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
         avaliacao.casar_wishlist(desejos, anuncios)
         albuns_achados = achar_albuns()
-    mudancas = _mudancas(anuncios, anterior, desejos, sem_esgotados_da_locomotiva=not ler_esgotados)
+    mudancas = _mudancas(lidos_agora, anterior, desejos, sem_esgotados_da_locomotiva=not ler_esgotados)
 
     discogs_precos: Dict[int, Tuple[Optional[float], Optional[str]]] = {}
     cfg_discogs = config.get("discogs", {})
@@ -335,7 +368,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     disponiveis = sum(1 for d in desejos if d.achados)
     baratos = sum(1 for d in desejos if any(
         avaliacoes[(a.loja, a.id)].rotulo.startswith("Barato") for a in d.achados))
-    print(f"\n{len(anuncios)} CDs lidos. Da wishlist: {disponiveis} à venda, {baratos} barato(s).")
+    print(f"\n{len(lidos_agora)} CDs lidos, {len(anuncios)} na planilha. Da wishlist: {disponiveis} à venda, {baratos} barato(s).")
     print(f"Planilha: {saida}")
     print(f"Rodada completa em {_duracao(time.monotonic() - comeco)}.")
     return saida

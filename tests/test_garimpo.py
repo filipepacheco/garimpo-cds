@@ -331,12 +331,41 @@ class TestRodada(unittest.TestCase):
         self.assertFalse([u for u in pedidas if "locomotiva" in u])
         self.assertTrue(saida.endswith("cds-2026-12-14-so-sebo.xlsx"))
         wb = load_workbook(saida)
-        self.assertNotIn("Locomotiva - Usados", wb.sheetnames)
+        # A Locomotiva entra com os preços de 13/12, para a planilha sair completa
+        self.assertIn("Locomotiva - Usados", wb.sheetnames)
+        loco_aba = list(wb["Locomotiva - Usados"].iter_rows(values_only=True))
+        self.assertEqual(loco_aba[0][-1], "Preço lido em")
+        self.assertTrue(all(r[-1] == "13/12/2026" for r in loco_aba[1:]))
+        sebo_aba = list(wb["Sebo Mosaico"].iter_rows(values_only=True))
+        self.assertTrue(all(r[-1] == "14/12/2026" for r in sebo_aba[1:]))
+        self.assertIn("Locomotiva de 13/12/2026", wb["Compra do mês"]["A3"].value)
+        compra = [r[2] for r in wb["Compra do mês"].iter_rows(min_row=6, values_only=True) if r[2]]
+        self.assertIn("Locomotiva", compra)
         tipos = [r[0] for r in wb["Mudanças"].iter_rows(min_row=2, values_only=True) if r[0]]
         self.assertNotIn("Saiu da loja", tipos)
         mud = [tuple(r[:5]) for r in load_workbook(saida3)["Mudanças"].iter_rows(min_row=2, values_only=True)]
         self.assertIn(("Baixou", "Locomotiva", "CD BLOC PARTY- SILENT ALARM (USADO)", 30.0, 25.0), mud)
         self.assertNotIn("Chegou", [m[0] for m in mud])
+
+    def test_esgotados_nao_lidos_entram_na_planilha(self):
+        pagina = fixture("locomotiva_real_usados.html")
+        ids = []
+        for i in re.findall(rb"pd-([0-9a-f]+)-", pagina):
+            if i not in ids:
+                ids.append(i)
+        for n, antigo in enumerate(ids[-5:]):
+            pagina = pagina.replace(b"pd-" + antigo + b"-", b"pd-%06x-" % (0x99a000 - n))
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": pagina,
+                           "cds/?sort_by": fixture("sebo_p1.html")})
+        with mock.patch.object(cli, "_caminho", self.caminho), mock.patch("builtins.print"), \
+                mock.patch.object(lojas, "esgotado_na_pagina", lambda b, u: False):
+            cli.rodar(self.config, buscar, "2026-12-13", self.pasta, self.pasta)   # lê tudo
+            saida = cli.rodar(self.config, buscar, "2026-12-20", self.pasta, self.pasta)
+        linhas = list(load_workbook(saida)["Locomotiva - Usados"].iter_rows(min_row=2, values_only=True))
+        self.assertEqual(len(linhas), 25)
+        esgotados = [r for r in linhas if r[10] == "Esgotado"]
+        self.assertEqual(len(esgotados), 5)
+        self.assertTrue(all(r[-1] == "13/12/2026" for r in esgotados))
 
     def test_duas_rodadas(self):
         loco = fixture("locomotiva_p1.html")

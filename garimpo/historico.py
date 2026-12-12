@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from .lojas import Anuncio
-from .titulo import normalizar
+from .titulo import ler_titulo_locomotiva, ler_titulo_sebo, normalizar
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS rodadas (
@@ -134,6 +134,44 @@ class Historico:
                 precos.update({k: r for k, r in self.precos_da_rodada(linha[0]).items()
                                if k[0] == loja})
         return precos
+
+    def ultima_rodada_da_loja(self, rodada: int, loja: str) -> Optional[int]:
+        linha = self.db.execute(
+            """SELECT max(id) FROM rodadas WHERE id < ? AND fim IS NOT NULL
+               AND ',' || lojas || ',' LIKE ?""", (rodada, f"%,{loja},%")
+        ).fetchone()
+        return linha[0] if linha and linha[0] else None
+
+    def nao_lidos(self, rodada: int, loja: str, desde: Optional[int],
+                  vistos: Iterable[Tuple[str, str]], leu_a_loja: bool) -> List[Anuncio]:
+        """Anúncios da loja que esta rodada não leu, com o último preço guardado.
+
+        Entram na planilha para ela sair completa. Se a loja foi lida nesta rodada
+        (sem os esgotados do fim da lista), o que não apareceu está esgotado."""
+        ultima = self.ultima_rodada_da_loja(rodada, loja)
+        if ultima is None:
+            return []
+        desde = min(desde or ultima, ultima)
+        vistos = set(vistos)
+        linhas = self.db.execute(
+            """SELECT p.*, a.lista, a.titulo, a.url, r.inicio
+               FROM precos p JOIN anuncios a USING (loja, id) JOIN rodadas r ON r.id = p.rodada
+               WHERE p.loja = ? AND p.rodada >= ? AND p.rodada < ?
+                 AND p.rodada = (SELECT max(rodada) FROM precos q
+                                 WHERE q.loja = p.loja AND q.id = p.id AND q.rodada < ?)""",
+            (loja, desde, rodada, rodada),
+        ).fetchall()
+        anuncios = []
+        for r in linhas:
+            if (r["loja"], r["id"]) in vistos:
+                continue
+            info = (ler_titulo_locomotiva(r["titulo"]) if loja == "locomotiva"
+                    else ler_titulo_sebo(r["titulo"], r["url"]))
+            disponivel = bool(r["disponivel"]) and not leu_a_loja and r["rodada"] == ultima
+            anuncios.append(Anuncio(r["loja"], r["lista"], r["id"], r["titulo"], r["url"],
+                                    r["preco"], r["preco_antigo"], disponivel, info,
+                                    lido_em=r["data"]))
+        return anuncios
 
     def precos_da_rodada(self, rodada: Optional[int]) -> Dict[Tuple[str, str], sqlite3.Row]:
         if rodada is None:
