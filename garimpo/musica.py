@@ -27,7 +27,7 @@ _MS_MINIMO = 30_000
 
 
 @functools.lru_cache(maxsize=4)
-def _faixas_do_xml(caminho: str, _modificado: float) -> tuple:
+def _faixas_do_xml(caminho: str, _modificado: float) -> Tuple[dict, ...]:
     # A biblioteca do Apple Music pode ter dezenas de MB: lê uma vez só para os
     # artistas e para os álbuns (a data de modificação renova a leitura)
     with open(caminho, "rb") as f:
@@ -35,25 +35,39 @@ def _faixas_do_xml(caminho: str, _modificado: float) -> tuple:
     return tuple((dados.get("Tracks") or {}).values())
 
 
-def _faixas_apple_music(caminho: str) -> tuple:
+def _faixas_apple_music(caminho: str) -> Tuple[dict, ...]:
     return _faixas_do_xml(caminho, os.path.getmtime(caminho))
+
+
+def _nao_e_musica(faixa: dict) -> bool:
+    return bool(faixa.get("Podcast") or faixa.get("Movie"))
+
+
+def _artista_da_faixa(faixa: dict) -> str:
+    """O artista que conta para a faixa, ou "" se ela não conta."""
+    artista = faixa.get("Album Artist") or ""
+    # Em coletâneas o artista do álbum é "Various Artists": vale o da faixa
+    if not artista.strip() or faixa.get("Compilation") or _VARIOS.match(artista):
+        artista = faixa.get("Artist") or ""
+    if not artista.strip() or _VARIOS.match(artista) or _nao_e_musica(faixa):
+        return ""
+    return artista.strip()
+
+
+def _pontos(faixa: dict) -> int:
+    # Estar na biblioteca já conta 1; cada vez que tocou soma mais 1; favorita soma 5
+    pontos = 1 + int(faixa.get("Play Count") or 0)
+    if faixa.get("Loved") or faixa.get("Favorited"):
+        pontos += 5
+    return pontos
 
 
 def ler_apple_music(caminho: str) -> Counter:
     contagem: Counter = Counter()
     for faixa in _faixas_apple_music(caminho):
-        artista = faixa.get("Album Artist") or ""
-        # Em coletâneas o artista do álbum é "Various Artists": vale o da faixa
-        if not artista.strip() or faixa.get("Compilation") or _VARIOS.match(artista):
-            artista = faixa.get("Artist") or ""
-        if not artista.strip() or _VARIOS.match(artista) or faixa.get("Podcast") \
-                or faixa.get("Movie"):
-            continue
-        # Estar na biblioteca já conta 1; cada vez que tocou soma mais 1; favorita soma 5
-        pontos = 1 + int(faixa.get("Play Count") or 0)
-        if faixa.get("Loved") or faixa.get("Favorited"):
-            pontos += 5
-        contagem[artista.strip()] += pontos
+        artista = _artista_da_faixa(faixa)
+        if artista:
+            contagem[artista] += _pontos(faixa)
     return contagem
 
 
@@ -71,12 +85,9 @@ def ler_albuns_apple_music(caminho: str) -> Counter:
         album = (faixa.get("Album") or "").strip()
         artista = (faixa.get("Album Artist") or faixa.get("Artist") or "").strip()
         if not album or not artista or _SINGLE.search(album) or _VARIOS.match(artista) \
-                or faixa.get("Compilation") or faixa.get("Podcast") or faixa.get("Movie"):
+                or faixa.get("Compilation") or _nao_e_musica(faixa):
             continue
-        pontos = 1 + int(faixa.get("Play Count") or 0)
-        if faixa.get("Loved") or faixa.get("Favorited"):
-            pontos += 5
-        contagem[(artista, album)] += pontos
+        contagem[(artista, album)] += _pontos(faixa)
     return contagem
 
 
@@ -179,15 +190,10 @@ def vezes_tocadas(pasta: str) -> Dict[str, int]:
         base = os.path.basename(arq).lower()
         try:
             if base.endswith(".xml"):
-                with open(arq, "rb") as f:
-                    dados = plistlib.load(f)
-                for faixa in (dados.get("Tracks") or {}).values():
-                    artista = faixa.get("Album Artist") or ""
-                    if not artista.strip() or faixa.get("Compilation") or _VARIOS.match(artista):
-                        artista = faixa.get("Artist") or ""
+                for faixa in _faixas_apple_music(arq):
+                    artista = _artista_da_faixa(faixa)
                     n = int(faixa.get("Play Count") or 0)
-                    if n and artista.strip() and not _VARIOS.match(artista) \
-                            and not faixa.get("Podcast") and not faixa.get("Movie"):
+                    if n and artista:
                         vezes[normalizar(artista)] += n
             elif base.startswith(("streaminghistory", "streaming_history_audio")):
                 for nome, n in ler_spotify(arq).items():
