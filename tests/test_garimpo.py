@@ -170,6 +170,22 @@ class TestLojas(unittest.TestCase):
             itens = list(lojas.listar_locomotiva(buscar, 2, ["usados"]))
         self.assertEqual(len(itens), 25)
         self.assertEqual([a.disponivel for a in itens], [True] * 20 + [False] * 5)
+        # Na rodada da semana a leitura para no primeiro esgotado
+        with mock.patch("builtins.print"):
+            semana = list(lojas.listar_locomotiva(buscar, 2, ["usados"], parar_nos_esgotados=True))
+        self.assertEqual(len(semana), 20)
+        self.assertTrue(all(a.disponivel for a in semana))
+
+    def test_esgotados_uma_vez_por_mes(self):
+        pasta = tempfile.mkdtemp()
+        try:
+            self.assertTrue(cli._ler_esgotados_hoje(pasta, "2026-12-12", 28, False))  # nunca leu
+            cli._guardar_estado(pasta, "esgotados_da_locomotiva", "2026-12-12")
+            self.assertFalse(cli._ler_esgotados_hoje(pasta, "2026-12-19", 28, False))
+            self.assertTrue(cli._ler_esgotados_hoje(pasta, "2026-12-19", 28, True))   # --completa
+            self.assertTrue(cli._ler_esgotados_hoje(pasta, "2027-01-09", 28, False))
+        finally:
+            shutil.rmtree(pasta)
 
     def test_esgotado_marcado_por_imagem(self):
         html = (b'<div><a href="/pd-abc123-cd-x.html"><img src="/img/faixa-esgotado.png"></a>'

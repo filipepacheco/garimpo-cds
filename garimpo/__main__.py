@@ -32,7 +32,8 @@ def ler_config(caminho: Optional[str] = None) -> dict:
 
 
 def coletar(buscar: Callable[[str], bytes], max_paginas: int,
-            ao_ler: Optional[Callable[[lojas.Anuncio], None]] = None) -> List[lojas.Anuncio]:
+            ao_ler: Optional[Callable[[lojas.Anuncio], None]] = None,
+            parar_nos_esgotados: bool = False) -> List[lojas.Anuncio]:
     """Lê as duas lojas ao mesmo tempo, cada uma no seu ritmo.
     Cada CD lido passa por ao_ler na hora (nesta thread), para ser guardado."""
     def canal(nome):
@@ -41,9 +42,11 @@ def coletar(buscar: Callable[[str], bytes], max_paginas: int,
 
     lojas_a_ler = [
         ("Locomotiva usados",
-         lambda: lojas.listar_locomotiva(canal("usados"), max_paginas, ["usados"], chave="Locomotiva usados")),
+         lambda: lojas.listar_locomotiva(canal("usados"), max_paginas, ["usados"], chave="Locomotiva usados",
+                                         parar_nos_esgotados=parar_nos_esgotados)),
         ("Locomotiva novos",
-         lambda: lojas.listar_locomotiva(canal("novos"), max_paginas, ["novos"], chave="Locomotiva novos")),
+         lambda: lojas.listar_locomotiva(canal("novos"), max_paginas, ["novos"], chave="Locomotiva novos",
+                                         parar_nos_esgotados=parar_nos_esgotados)),
         ("Sebo Mosaico", lambda: lojas.listar_sebo(buscar, max_paginas)),
     ]
     fila: "queue.Queue" = queue.Queue(maxsize=2000)
@@ -100,7 +103,8 @@ def _duracao(segundos: float) -> str:
     return f"{minutos} min {seg:02d} s" if minutos else f"{seg} s"
 
 
-def _mudancas(atuais: List[lojas.Anuncio], anteriores: dict, desejos) -> List[dict]:
+def _mudancas(atuais: List[lojas.Anuncio], anteriores: dict, desejos,
+              sem_esgotados_da_locomotiva: bool = False) -> List[dict]:
     if not anteriores:
         return []
     na_wishlist = {(a.loja, a.id) for d in desejos for a in d.achados}
@@ -124,16 +128,48 @@ def _mudancas(atuais: List[lojas.Anuncio], anteriores: dict, desejos) -> List[di
                              "wishlist": k in na_wishlist})
     for k, antes in anteriores.items():
         if k not in vistos:
-            mudancas.append({"tipo": "Saiu da loja", "loja": k[0], "titulo": antes["titulo"],
+            tipo = "Saiu da loja"
+            if sem_esgotados_da_locomotiva and k[0] == "locomotiva":
+                if not antes["disponivel"]:
+                    continue        # esgotado que esta rodada não leu (fica para a do mês)
+                tipo = "Esgotou"    # foi para o fim da lista, que esta rodada não leu
+            mudancas.append({"tipo": tipo, "loja": k[0], "titulo": antes["titulo"],
                              "antes": antes["preco"], "url": antes["url"]})
     ordem = {"Baixou": 0, "Chegou": 1, "Subiu": 2, "Esgotou": 3, "Saiu da loja": 4}
     mudancas.sort(key=lambda m: (not m.get("wishlist"), ordem[m["tipo"]], m["titulo"]))
     return mudancas
 
 
+def _ler_esgotados_hoje(pasta_dados: str, hoje: str, a_cada_dias: int, completa: bool) -> bool:
+    """Os esgotados da Locomotiva (no fim de cada lista) são lidos uma vez por mês:
+    os preços deles quase não mudam e servem só de referência."""
+    if completa:
+        return True
+    try:
+        with open(os.path.join(pasta_dados, "estado.json"), encoding="utf-8") as f:
+            ultima = json.load(f).get("esgotados_da_locomotiva")
+    except (OSError, ValueError):
+        ultima = None
+    if not ultima:
+        return True
+    return (date.fromisoformat(hoje) - date.fromisoformat(ultima)).days >= a_cada_dias
+
+
+def _guardar_estado(pasta_dados: str, chave: str, valor: str) -> None:
+    caminho = os.path.join(pasta_dados, "estado.json")
+    try:
+        with open(caminho, encoding="utf-8") as f:
+            estado = json.load(f)
+    except (OSError, ValueError):
+        estado = {}
+    estado[chave] = valor
+    with open(caminho, "w", encoding="utf-8") as f:
+        json.dump(estado, f, indent=2)
+
+
 def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
           hoje: Optional[str] = None, pasta_dados: Optional[str] = None,
-          pasta_saidas: Optional[str] = None) -> str:
+          pasta_saidas: Optional[str] = None, completa: bool = False) -> str:
     hoje = hoje or date.today().isoformat()
     pasta_dados = pasta_dados or _caminho("dados")
     pasta_saidas = pasta_saidas or _caminho("saidas")
@@ -142,6 +178,11 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     buscar = buscar or lojas.Navegador(config.get("intervalo_entre_paginas_segundos", 2.0))
 
     comeco = time.monotonic()
+    ler_esgotados = _ler_esgotados_hoje(pasta_dados, hoje,
+                                        int(config.get("esgotados_da_locomotiva_a_cada_dias", 28)),
+                                        completa)
+    if ler_esgotados:
+        print("Rodada do mês: lê também os esgotados da Locomotiva, para referência de preço.")
     print("Lendo as duas lojas ao mesmo tempo (cada uma recebe uma página a cada poucos segundos)...")
     hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
     try:
@@ -169,7 +210,8 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
                 parcial.flush()
 
         try:
-            anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar)
+            anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar,
+                               parar_nos_esgotados=not ler_esgotados)
         except KeyboardInterrupt:
             hist.salvar()
             parcial.close()
@@ -183,6 +225,8 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         if not anuncios:
             raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
         hist.fechar_rodada(rodada, len(anuncios))
+        if ler_esgotados:
+            _guardar_estado(pasta_dados, "esgotados_da_locomotiva", hoje)
         anterior = hist.precos_da_rodada(hist.rodada_anterior(rodada))
         resumo = hist.resumo_por_anuncio()
         antigos = hist.anuncios_antigos_por_chave(rodada)
@@ -255,7 +299,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
         avaliacao.casar_wishlist(desejos, anuncios)
         albuns_achados = achar_albuns()
-    mudancas = _mudancas(anuncios, anterior, desejos)
+    mudancas = _mudancas(anuncios, anterior, desejos, sem_esgotados_da_locomotiva=not ler_esgotados)
 
     discogs_precos: Dict[int, Tuple[Optional[float], Optional[str]]] = {}
     cfg_discogs = config.get("discogs", {})
@@ -354,10 +398,12 @@ def main(argv: Optional[List[str]] = None) -> int:
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("comando", choices=["rodar", "teste"])
     p.add_argument("--config", help="outro config.json")
+    p.add_argument("--completa", action="store_true",
+                   help="lê também os esgotados da Locomotiva, mesmo antes de fazer um mês")
     args = p.parse_args(argv)
     if args.comando == "teste":
         return 1 if teste() else 0
-    rodar(ler_config(args.config))
+    rodar(ler_config(args.config), completa=args.completa)
     return 0
 
 

@@ -213,7 +213,8 @@ def _numero_do_produto(id_: str) -> Optional[int]:
 
 def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                       listas: Optional[List[str]] = None,
-                      chave: str = "Locomotiva") -> Iterator[Anuncio]:
+                      chave: str = "Locomotiva",
+                      parar_nos_esgotados: bool = False) -> Iterator[Anuncio]:
     for lista in listas or list(LOCOMOTIVA_LISTAS):
         caminho = LOCOMOTIVA_LISTAS[lista]
         vistos = set()
@@ -236,8 +237,11 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                 if (not esgotados and anterior is not None and numero is not None
                         and numero > anterior + _SALTO_DOS_ESGOTADOS):
                     esgotados = True
-                    progresso(f"  Locomotiva, {lista}: esgotados a partir da página {pagina}",
+                    progresso(f"  Locomotiva, {lista}: esgotados a partir da página {pagina}"
+                              + (" (ficam para a leitura do mês)" if parar_nos_esgotados else ""),
                               fim=True, chave=chave)
+                    if parar_nos_esgotados:
+                        break
                 if numero is not None:
                     anterior = numero
                 info = ler_titulo_locomotiva(c["titulo"])
@@ -245,6 +249,8 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                     info.estado = "usado" if lista == "usados" else "novo"
                 yield Anuncio("locomotiva", lista, c["id"], c["titulo"], c["url"],
                               c["preco"], c["preco_antigo"], c["disponivel"] and not esgotados, info)
+            if esgotados and parar_nos_esgotados:
+                break
 
 
 SEBO_BASE = "https://www.sebomosaico.com.br/"
