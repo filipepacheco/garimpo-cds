@@ -8,7 +8,7 @@ Cada rodada gera `saidas/cds-AAAA-MM-DD.xlsx` com estas abas:
 
 - **Compra do mês:** os CDs da sua wishlist que estão à venda, do mais barato para o mais caro em relação ao preço de referência. Embaixo, os achados baratos de artistas que você já curte (da wishlist ou da coleção) e que você ainda não tem.
 - **Wishlist:** cada CD da wishlist, com a melhor oferta ou "Não está à venda".
-- **Esgotados da Locomotiva:** a lista da loja só marca o esgotado com um selo na capa. Antes de montar a compra do mês, o scraper abre a página de cada CD da Locomotiva que iria para ela e tira os que dizem "Produto esgotado". São até 200 páginas, uns poucos minutos a mais (`max_paginas_de_produto` no config.json).
+- **Esgotados da Locomotiva:** a loja lista primeiro os CDs em estoque e depois os esgotados, cada grupo do mais novo para o mais antigo. O scraper percebe onde começam os esgotados (o número do produto dá um salto para cima) e marca todos dali em diante. Eles continuam no histórico, para servir de referência de preço, mas não entram na compra do mês. Como segurança, ainda abre a página de até 30 CDs da Locomotiva que iriam para a compra do mês (`max_paginas_de_produto` no config.json).
 - **Mudanças:** o que chegou, baixou, subiu, esgotou ou saiu das lojas desde a rodada anterior. O que é da wishlist vem primeiro.
 - **Locomotiva - Usados**, **Locomotiva - Novos** e **Sebo Mosaico:** tudo o que cada loja tem, com filtro em cada coluna.
 

@@ -207,7 +207,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
             if a.loja == "locomotiva" and (a.loja, a.id) not in ja:
                 ja.add((a.loja, a.id))
                 candidatos.append(a)
-    limite = int(config.get("max_paginas_de_produto", 200))
+    limite = int(config.get("max_paginas_de_produto", 30))
     if candidatos:
         total = min(len(candidatos), limite)
         print(f"Conferindo o estoque de {total} CD{'s' if total != 1 else ''} da Locomotiva "

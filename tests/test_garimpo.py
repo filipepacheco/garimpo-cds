@@ -1,5 +1,6 @@
 import csv
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -70,7 +71,7 @@ class TestLojas(unittest.TestCase):
     def test_locomotiva(self):
         buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": fixture("locomotiva_p1.html")})
         itens = list(lojas.listar_locomotiva(buscar, 5, ["usados"]))
-        self.assertEqual([a.id for a in itens], ["aa11b2", "bb22c3", "cc33d4", "dd44e5"])
+        self.assertEqual([a.id for a in itens], ["ee11b2", "bb22c3", "aa33d4", "9944e5"])
         interpol = itens[1]
         self.assertEqual((interpol.preco, interpol.preco_antigo), (22.0, 42.0))
         self.assertEqual(interpol.url,
@@ -110,6 +111,23 @@ class TestLojas(unittest.TestCase):
         c = lojas.ler_cartoes(marcado, lojas.LOCOMOTIVA_BASE, lojas._ID_LOCOMOTIVA)
         self.assertEqual([x["disponivel"] for x in c].count(False), 1)
         self.assertFalse(c[0]["disponivel"])
+
+    def test_esgotados_vem_no_fim_da_lista(self):
+        # A loja lista os CDs em estoque e depois os esgotados, cada grupo do produto
+        # mais novo para o mais antigo: o número do produto dá um salto para cima.
+        pagina = fixture("locomotiva_real_usados.html")
+        ids = []
+        for i in re.findall(rb"pd-([0-9a-f]+)-", pagina):
+            if i not in ids:
+                ids.append(i)
+        ultimos = ids[-5:]
+        for n, antigo in enumerate(ultimos):
+            pagina = pagina.replace(b"pd-" + antigo + b"-", b"pd-%06x-" % (0x99a000 - n))
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": pagina})
+        with mock.patch("builtins.print"):
+            itens = list(lojas.listar_locomotiva(buscar, 2, ["usados"]))
+        self.assertEqual(len(itens), 25)
+        self.assertEqual([a.disponivel for a in itens], [True] * 20 + [False] * 5)
 
     def test_esgotado_marcado_por_imagem(self):
         html = (b'<div><a href="/pd-abc123-cd-x.html"><img src="/img/faixa-esgotado.png"></a>'

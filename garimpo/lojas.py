@@ -201,11 +201,26 @@ LOCOMOTIVA_LISTAS = {
 _ID_LOCOMOTIVA = re.compile(r"(?:^|/)pd-([0-9a-f]+)-[^/?#]*\.html", re.I)
 
 
+_SALTO_DOS_ESGOTADOS = 0x1000
+
+
+def _numero_do_produto(id_: str) -> Optional[int]:
+    try:
+        return int(id_, 16)
+    except ValueError:
+        return None
+
+
 def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                       listas: Optional[List[str]] = None) -> Iterator[Anuncio]:
     for lista in listas or list(LOCOMOTIVA_LISTAS):
         caminho = LOCOMOTIVA_LISTAS[lista]
         vistos = set()
+        # A loja lista primeiro os CDs em estoque, do mais novo para o mais antigo, e
+        # depois os esgotados, de novo do mais novo para o mais antigo. O número do
+        # produto vai caindo; quando ele dá um salto para cima, começaram os esgotados.
+        anterior: Optional[int] = None
+        esgotados = False
         for pagina in range(1, max_paginas + 1):
             url = f"{LOCOMOTIVA_BASE}{caminho}?pageNum={pagina}&sortBy="
             cartoes = ler_cartoes(buscar(url), LOCOMOTIVA_BASE, _ID_LOCOMOTIVA)
@@ -216,11 +231,19 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                       chave="Locomotiva")
             for c in novos:
                 vistos.add(c["id"])
+                numero = _numero_do_produto(c["id"])
+                if (not esgotados and anterior is not None and numero is not None
+                        and numero > anterior + _SALTO_DOS_ESGOTADOS):
+                    esgotados = True
+                    progresso(f"  Locomotiva, {lista}: esgotados a partir da página {pagina}",
+                              fim=True, chave="Locomotiva")
+                if numero is not None:
+                    anterior = numero
                 info = ler_titulo_locomotiva(c["titulo"])
                 if info.estado == "?":
                     info.estado = "usado" if lista == "usados" else "novo"
                 yield Anuncio("locomotiva", lista, c["id"], c["titulo"], c["url"],
-                              c["preco"], c["preco_antigo"], c["disponivel"], info)
+                              c["preco"], c["preco_antigo"], c["disponivel"] and not esgotados, info)
 
 
 SEBO_BASE = "https://www.sebomosaico.com.br/"
