@@ -133,8 +133,12 @@ class Historico:
     def resumo_por_anuncio(self) -> Dict[Tuple[str, str], dict]:
         """Menor preço, mediana e primeiro dia visto de cada anúncio."""
         resumo: Dict[Tuple[str, str], dict] = {}
+        # Um preço por dia: rodar duas vezes no mesmo dia não conta em dobro
         linhas = self.db.execute(
-            "SELECT loja, id, preco, data FROM precos ORDER BY loja, id, rodada"
+            """SELECT loja, id, preco, data FROM precos p
+               WHERE rodada = (SELECT max(rodada) FROM precos q
+                               WHERE q.loja = p.loja AND q.id = p.id AND q.data = p.data)
+               ORDER BY loja, id, rodada"""
         ).fetchall()
         for r in linhas:
             k = (r["loja"], r["id"])
@@ -157,7 +161,9 @@ class Historico:
             """SELECT a.loja, a.id, a.chave, a.estado, a.importado, a.duplo,
                       group_concat(p.preco) AS precos
                FROM anuncios a JOIN precos p USING (loja, id)
-               WHERE NOT EXISTS (SELECT 1 FROM precos q
+               WHERE p.rodada = (SELECT max(rodada) FROM precos d
+                                 WHERE d.loja = p.loja AND d.id = p.id AND d.data = p.data)
+                 AND NOT EXISTS (SELECT 1 FROM precos q
                                  WHERE q.loja = a.loja AND q.id = a.id AND q.rodada = ?)
                GROUP BY a.loja, a.id""",
             (rodada,),

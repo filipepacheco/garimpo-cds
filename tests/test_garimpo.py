@@ -175,6 +175,49 @@ class TestRodada(unittest.TestCase):
                    if r[0] == "Radiohead"]
         self.assertEqual(achados, [])   # o Kid A está esgotado
 
+    def test_guarda_conforme_le(self):
+        import sqlite3
+        loco = fixture("locomotiva_p1.html")
+        chamadas = {"n": 0}
+
+        def buscar(url):
+            chamadas["n"] += 1
+            if "pageNum=1&" in url and "usados" in url:
+                return loco
+            raise KeyboardInterrupt   # você apertou Ctrl+C na página seguinte
+        with mock.patch.object(cli, "_caminho", self.caminho), mock.patch("builtins.print"):
+            with self.assertRaises(SystemExit):
+                cli.rodar(self.config, buscar, "2026-12-13", self.pasta, self.pasta)
+        db = sqlite3.connect(os.path.join(self.pasta, "historico.sqlite"))
+        self.assertEqual(db.execute("SELECT count(*) FROM precos").fetchone()[0], 4)
+        # A rodada interrompida não vale como rodada anterior
+        self.assertIsNone(db.execute("SELECT fim FROM rodadas").fetchone()[0])
+        self.assertEqual([f for f in os.listdir(self.pasta) if f.endswith(".xlsx")], [])
+
+    def test_sem_duplicados(self):
+        # O mesmo produto nas listas de usados e de novos entra uma vez só
+        loco = fixture("locomotiva_p1.html")
+        buscar = buscador({"pageNum=1&": loco})
+        with mock.patch("builtins.print"):
+            itens = cli.coletar(buscar, 5)
+        ids = [(a.loja, a.id) for a in itens]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertEqual(len([i for i in ids if i[0] == "locomotiva"]), 4)
+
+    def test_mesmo_dia_conta_uma_vez(self):
+        from garimpo.historico import Historico
+        loco = fixture("locomotiva_p1.html")
+        hist = Historico(os.path.join(self.pasta, "h.sqlite"))
+        a = list(lojas.listar_locomotiva(buscador({"pageNum=1&": loco}), 5, ["usados"]))[0]
+        for preco in (30.0, 30.0):
+            r = hist.abrir_rodada(["locomotiva"])
+            a.preco = preco
+            hist.gravar(r, a, "2026-12-13")
+            hist.salvar()
+            hist.fechar_rodada(r, 1)
+        self.assertEqual(hist.resumo_por_anuncio()[(a.loja, a.id)]["precos"], [30.0])
+        hist.fechar()
+
     def test_teste_guarda_html_quando_nao_acha(self):
         buscar = buscador({})
         with mock.patch("builtins.print"):

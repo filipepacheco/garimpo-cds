@@ -20,7 +20,7 @@ Cada rodada gera `saidas/cds-AAAA-MM-DD.xlsx` com estas abas:
 2. **Sem outro anúncio do mesmo CD**, compara com os CDs parecidos da mesma loja (por exemplo, usados importados do Sebo Mosaico): **Barato para a loja** fica entre os 25% mais baratos, **Caro para a loja** entre os 25% mais caros.
 3. Se o preço baixou desde a rodada anterior, a coluna "Por quê" avisa.
 
-O histórico fica em `dados/historico.sqlite`, então a comparação melhora a cada semana. Os limites ficam no `config.json`.
+O histórico fica em `dados/historico.sqlite`, então a comparação melhora a cada semana. Cada CD entra no histórico assim que é lido: se a rodada parar no meio, o que foi lido fica guardado. Cada anúncio entra uma vez por rodada, e rodar duas vezes no mesmo dia conta só o último preço do dia. Os limites ficam no `config.json`.
 
 ## Como usar no Mac
 

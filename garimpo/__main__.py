@@ -27,14 +27,23 @@ def ler_config(caminho: Optional[str] = None) -> dict:
         return json.load(f)
 
 
-def coletar(buscar: Callable[[str], bytes], max_paginas: int) -> List[lojas.Anuncio]:
+def coletar(buscar: Callable[[str], bytes], max_paginas: int,
+            ao_ler: Optional[Callable[[lojas.Anuncio], None]] = None) -> List[lojas.Anuncio]:
+    """Lê as duas lojas. Cada CD lido passa por ao_ler na hora, para ser guardado."""
     anuncios: List[lojas.Anuncio] = []
+    vistos = set()   # o mesmo produto pode aparecer em duas listas da loja
     for nome, gerador in (("Locomotiva", lojas.listar_locomotiva(buscar, max_paginas)),
                           ("Sebo Mosaico", lojas.listar_sebo(buscar, max_paginas))):
         antes = len(anuncios)
         lojas.progresso(f"{nome}: abrindo a primeira página...")
         try:
-            anuncios.extend(gerador)
+            for a in gerador:
+                if (a.loja, a.id) in vistos:
+                    continue
+                vistos.add((a.loja, a.id))
+                anuncios.append(a)
+                if ao_ler:
+                    ao_ler(a)
         except PermissionError as erro:
             print(f"  {nome}: o robots.txt da loja não deixa ler {erro}. Pulei a loja.")
         except Exception as erro:  # uma loja fora do ar não derruba a outra
@@ -85,16 +94,25 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     buscar = buscar or lojas.Navegador(config.get("intervalo_entre_paginas_segundos", 2.0))
 
     print("Lendo as lojas (leva alguns minutos, uma página a cada poucos segundos)...")
-    anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)))
-    if not anuncios:
-        raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
-
     hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
     try:
-        rodada = hist.abrir_rodada(sorted({a.loja for a in anuncios}))
-        for a in anuncios:
+        rodada = hist.abrir_rodada(["locomotiva", "sebo_mosaico"])
+
+        def guardar(a: lojas.Anuncio) -> None:
+            # Cada CD vai para o histórico assim que é lido
             hist.gravar(rodada, a, hoje)
-        hist.salvar()
+            hist.salvar()
+
+        try:
+            anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar)
+        except KeyboardInterrupt:
+            n = hist.db.execute("SELECT count(*) FROM precos WHERE rodada = ?",
+                                (rodada,)).fetchone()[0]
+            print(f"\nParei. Os {n} CDs lidos até aqui ficaram guardados no histórico. "
+                  "A planilha só sai numa rodada completa.")
+            raise SystemExit(1)
+        if not anuncios:
+            raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
         hist.fechar_rodada(rodada, len(anuncios))
         anterior = hist.precos_da_rodada(hist.rodada_anterior(rodada))
         resumo = hist.resumo_por_anuncio()
