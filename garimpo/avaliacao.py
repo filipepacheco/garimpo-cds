@@ -51,9 +51,8 @@ def avaliar(anuncios: List[Anuncio], resumo: Dict[Tuple[str, str], dict],
     # Mesmo CD (artista + álbum), por estado e por formato
     por_cd: Dict[str, List[Anuncio]] = {}
     grupos_loja: Dict[tuple, List[float]] = {}
+    # Os esgotados também entram: mostram quanto a loja costuma cobrar
     for a in anuncios:
-        if not a.disponivel:
-            continue
         k = chave(a.info.artista, a.info.album)
         if a.info.album and k != "|":
             por_cd.setdefault(k, []).append(a)
@@ -136,7 +135,7 @@ def _referencia_do_cd(a: Anuncio, iguais: List[Anuncio], antigos: list):
                 continue
             if compativel(b.info.estado, b.info.importado, b.info.duplo or b.info.box, estrito):
                 precos.append(b.preco)
-                lojas.add(NA_LOJA[b.loja] + " agora")
+                lojas.add(NA_LOJA[b.loja] + (" agora" if b.disponivel else ", esgotado"))
         for r in antigos:
             if compativel(r["estado"], r["importado"], r["duplo"], estrito):
                 valores = [float(x) for x in str(r["precos"]).split(",") if x]
