@@ -1,10 +1,12 @@
 __pycache__/
 *.pyc
 .venv/
-dados/*.sqlite
-saidas/*.xlsx
+dados/*
+!dados/.gitkeep
+saidas/*
+!saidas/.gitkeep
 logs/
 debug/
 musica/*
 !musica/LEIA.txt
-saidas/*.csv
+.DS_Store
