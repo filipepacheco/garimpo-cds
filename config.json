@@ -17,11 +17,14 @@
     "percentil_caro_loja": 0.75
   },
   "max_achados": 50,
+  "max_albuns_na_planilha": 40,
   "max_paginas_de_produto": 30,
   "musica": {
     "pasta": "musica",
     "minimo_de_vezes": 10,
-    "max_artistas": 300
+    "max_artistas": 300,
+    "minimo_por_album": 15,
+    "max_albuns": 300
   },
   "esgotados_da_locomotiva_a_cada_dias": 28
 }

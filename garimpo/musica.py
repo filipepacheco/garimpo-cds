@@ -9,6 +9,7 @@ Coloque na pasta `musica/` (ela não vai para o GitHub):
 """
 from __future__ import annotations
 
+import functools
 import glob
 import json
 import os
@@ -25,11 +26,22 @@ _VARIOS = re.compile(r"^\s*(various artists|v[aá]rios artistas|v\.?a\.?)\s*$", 
 _MS_MINIMO = 30_000
 
 
-def ler_apple_music(caminho: str) -> Counter:
+@functools.lru_cache(maxsize=4)
+def _faixas_do_xml(caminho: str, _modificado: float) -> tuple:
+    # A biblioteca do Apple Music pode ter dezenas de MB: lê uma vez só para os
+    # artistas e para os álbuns (a data de modificação renova a leitura)
     with open(caminho, "rb") as f:
         dados = plistlib.load(f)
+    return tuple((dados.get("Tracks") or {}).values())
+
+
+def _faixas_apple_music(caminho: str) -> tuple:
+    return _faixas_do_xml(caminho, os.path.getmtime(caminho))
+
+
+def ler_apple_music(caminho: str) -> Counter:
     contagem: Counter = Counter()
-    for faixa in (dados.get("Tracks") or {}).values():
+    for faixa in _faixas_apple_music(caminho):
         artista = faixa.get("Album Artist") or ""
         # Em coletâneas o artista do álbum é "Various Artists": vale o da faixa
         if not artista.strip() or faixa.get("Compilation") or _VARIOS.match(artista):
@@ -54,10 +66,8 @@ def ler_albuns_apple_music(caminho: str) -> Counter:
     Ficam de fora singles, EPs e coletâneas de vários artistas, que não viram CD para
     procurar nas lojas.
     """
-    with open(caminho, "rb") as f:
-        dados = plistlib.load(f)
     contagem: Counter = Counter()
-    for faixa in (dados.get("Tracks") or {}).values():
+    for faixa in _faixas_apple_music(caminho):
         album = (faixa.get("Album") or "").strip()
         artista = (faixa.get("Album Artist") or faixa.get("Artist") or "").strip()
         if not album or not artista or _SINGLE.search(album) or _VARIOS.match(artista) \

@@ -20,6 +20,7 @@ CORES = {
     "Barato": "C6EFCE", "Barato para a loja": "E2F5E6",
     "Na média": "FFF2CC", "Na média da loja": "FFF9E6",
     "Caro para a loja": "FDE2E4", "Caro": "FFC7CE",
+    "Esgotado": "D9D9D9",
 }
 NEGRITO = Font(bold=True)
 TITULO = Font(bold=True, size=14)
@@ -139,7 +140,7 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         aba.escrever([
             d.artista or a.info.artista, d.album, NOMES_LOJAS[a.loja], _estado(a),
             _sim(a.info.importado), a.preco, frete or None, total, av.rotulo,
-            max(av.desconto, 0) if av.desconto > 0 else None, av.base, outras or None,
+            av.desconto if av.desconto > 0 else None, av.base, outras or None,
             d.preco_planilha, dg[0], cabe, "Abrir",
         ], rotulo=av.rotulo, link=a.url)
     if not ofertas:
@@ -159,7 +160,9 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
     ]
     aba_albuns = _Aba(ws, colunas_album, linha_inicial=linha + 2)
     mostrados = set()
-    for artista, album, pontos, achados_album in (albuns or [])[:int(config.get("max_albuns", 40))]:
+    # "musica.max_albuns" é quantos álbuns ler da biblioteca; aqui é quantos mostrar
+    max_na_planilha = int(config.get("max_albuns_na_planilha", 40))
+    for artista, album, pontos, achados_album in (albuns or [])[:max_na_planilha]:
         melhores = sorted(achados_album, key=lambda a: _ordem(a, avaliacoes[(a.loja, a.id)],
                                                               fretes.get(a.loja, 0) or 0))
         a = melhores[0]

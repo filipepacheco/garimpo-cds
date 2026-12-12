@@ -251,6 +251,11 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                               c["preco"], c["preco_antigo"], c["disponivel"] and not esgotados, info)
             if esgotados and parar_nos_esgotados:
                 break
+        else:
+            if max_paginas > 1:   # no `teste` o limite de 1 página é de propósito
+                progresso(f"  Locomotiva, {lista}: parei no limite de {max_paginas} páginas "
+                          "(max_paginas_por_lista no config.json); o resto ficou de fora",
+                          fim=True, chave=chave)
 
 
 SEBO_BASE = "https://www.sebomosaico.com.br/"
@@ -322,6 +327,11 @@ def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterato
                 info = ler_titulo_sebo(c["titulo"], c["url"])
                 yield Anuncio("sebo_mosaico", "cds", c["id"], c["titulo"], c["url"],
                               c["preco"], c["preco_antigo"], c["disponivel"], info)
+        else:
+            if max_paginas > 1:
+                progresso(f"  {nome}: parei no limite de {max_paginas} páginas "
+                          "(max_paginas_por_lista no config.json); o resto ficou de fora",
+                          fim=True, chave="Sebo Mosaico")
     if len(vistos) >= 2 * SEBO_LIMITE_DA_LISTA - por_pagina:
         progresso("  Sebo Mosaico: a loja tem mais de 20 mil CDs; alguns do meio ficaram de fora",
                   fim=True, chave="Sebo Mosaico")
