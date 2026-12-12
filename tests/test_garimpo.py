@@ -84,6 +84,12 @@ class TestLojas(unittest.TestCase):
         self.assertFalse(itens[2].disponivel)
         self.assertIn("page/2", buscar.chamadas[1])
 
+    def test_titulo_escapado_duas_vezes(self):
+        html = (b'<div><a href="/produtos/cd-blackmores-night/"><h6>CD - Blackmore&amp;#39;s Night'
+                b' - Shadow Of The Moon - Semi</h6></a><span>R$38,00</span></div>')
+        c = lojas.ler_cartoes(html, lojas.SEBO_BASE, lojas._ID_SEBO)
+        self.assertEqual(c[0]["titulo"], "CD - Blackmore's Night - Shadow Of The Moon - Semi")
+
 
 class TestWishlist(unittest.TestCase):
     def anuncio(self, titulo, preco=10.0):

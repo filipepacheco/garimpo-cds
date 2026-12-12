@@ -5,6 +5,7 @@ Assim os testes passam páginas salvas, e a rodada de verdade passa a internet.
 """
 from __future__ import annotations
 
+import html as html_lib
 import re
 import sys
 import time
@@ -122,7 +123,8 @@ def ler_cartoes(html, base: str, padrao_id: re.Pattern) -> List[dict]:
         esgotado = re.search(r"\b(esgotado|sem estoque|indispon[ií]vel)\b", texto, re.I)
         cartoes.append({
             "id": pid,
-            "titulo": re.sub(r"\s+", " ", titulo),
+            # Algumas lojas escapam o título duas vezes ("Blackmore&#39;s")
+            "titulo": re.sub(r"\s+", " ", html_lib.unescape(titulo)),
             "url": _limpar_url(urljoin(base, links[0]["href"])),
             "preco": atual,
             "preco_antigo": antigo,
