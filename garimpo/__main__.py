@@ -183,10 +183,59 @@ def _guardar_estado(pasta_dados: str, chave: str, valor) -> None:
         json.dump(estado, f, indent=2)
 
 
+def _ler_lojas(hist, rodada, buscar, config, hoje, pasta_dados, pasta_saidas, sufixo,
+               ler_esgotados, so) -> List[lojas.Anuncio]:
+    """Lê as lojas, guardando cada CD no histórico assim que é lido."""
+    lidos = {"n": 0}
+    # Uma lista simples que cresce durante a rodada: dá para abrir no Excel ou no
+    # Numbers enquanto lê. A planilha .xlsx completa só sai no fim.
+    caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}-lendo.csv")
+    parcial = open(caminho_parcial, "w", newline="", encoding="utf-8-sig")
+    # ";" porque o preço usa vírgula: é o separador que o Excel em português espera
+    escritor = csv.writer(parcial, delimiter=";")
+    escritor.writerow(["Loja", "Lista", "Artista", "Álbum", "Estado", "Preço", "Em estoque",
+                       "Título na loja", "Link"])
+    print(f"Os CDs lidos vão aparecendo em {caminho_parcial}")
+
+    def guardar(a: lojas.Anuncio) -> None:
+        # Cada CD vai para o histórico assim que é lido (gravado em disco a cada 100)
+        hist.gravar(rodada, a, hoje)
+        escritor.writerow([avaliacao.NOMES_LOJAS.get(a.loja, a.loja), a.lista, a.info.artista,
+                           a.info.album, a.info.estado, f"{a.preco:.2f}".replace(".", ","),
+                           "Sim" if a.disponivel else "Não", a.titulo, a.url])
+        lidos["n"] += 1
+        if lidos["n"] % 100 == 0:
+            hist.salvar()
+            parcial.flush()
+
+    try:
+        anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar,
+                           parar_nos_esgotados=not ler_esgotados, so=so)
+    except KeyboardInterrupt:
+        hist.salvar()
+        n = hist.db.execute("SELECT count(*) FROM precos WHERE rodada = ?",
+                            (rodada,)).fetchone()[0]
+        print(f"\nParei. Os {n} CDs lidos até aqui ficaram guardados no histórico. "
+              "A planilha só sai numa rodada completa.")
+        raise SystemExit(1)
+    finally:
+        parcial.close()
+    hist.salvar()
+    if not anuncios:
+        raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
+    hist.fechar_rodada(rodada, len(anuncios))
+    if ler_esgotados:
+        _guardar_estado(pasta_dados, "esgotados_da_locomotiva", hoje)
+        _guardar_estado(pasta_dados, "esgotados_da_locomotiva_rodada", rodada)
+    return anuncios
+
+
 def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
           hoje: Optional[str] = None, pasta_dados: Optional[str] = None,
           pasta_saidas: Optional[str] = None, completa: bool = False,
-          so: Optional[str] = None) -> str:
+          so: Optional[str] = None, reconstruir: bool = False) -> str:
+    """Lê as lojas e monta a planilha. Com reconstruir, não lê nada: monta a planilha
+    só com o que já está no histórico (a última leitura de cada loja)."""
     hoje = hoje or date.today().isoformat()
     pasta_dados = pasta_dados or _caminho("dados")
     pasta_saidas = pasta_saidas or _caminho("saidas")
@@ -198,60 +247,29 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     codigos = {"locomotiva": ["locomotiva"], "sebo": ["sebo_mosaico"]}
     lojas_da_rodada = codigos[so] if so else ["locomotiva", "sebo_mosaico"]
     sufixo = f"-so-{so}" if so else ""
-    ler_esgotados = "locomotiva" in lojas_da_rodada and _ler_esgotados_hoje(pasta_dados, hoje,
+    ler_esgotados = not reconstruir and "locomotiva" in lojas_da_rodada and _ler_esgotados_hoje(pasta_dados, hoje,
                                         int(config.get("esgotados_da_locomotiva_a_cada_dias", 28)),
                                         completa)
     if ler_esgotados:
         print("Rodada do mês: lê também os esgotados da Locomotiva, para referência de preço.")
-    if so:
+    if reconstruir:
+        print("Montando a planilha com o histórico, sem ler as lojas...")
+    elif so:
         print(f"Lendo só {avaliacao.NOMES_LOJAS.get(lojas_da_rodada[0], so)}...")
     else:
         print("Lendo as duas lojas ao mesmo tempo (cada uma recebe uma página a cada poucos segundos)...")
     hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
     try:
-        rodada = hist.abrir_rodada(lojas_da_rodada)
+        if reconstruir:
+            # Uma rodada depois de todas, que não é gravada: tudo vem do histórico
+            rodada = (hist.db.execute("SELECT max(id) FROM rodadas").fetchone()[0] or 0) + 1
+            anuncios = []
+            lojas_da_rodada = []
+        else:
+            rodada = hist.abrir_rodada(lojas_da_rodada)
+            anuncios = _ler_lojas(hist, rodada, buscar, config, hoje, pasta_dados, pasta_saidas,
+                                  sufixo, ler_esgotados, so)
 
-        lidos = {"n": 0}
-        # Uma lista simples que cresce durante a rodada: dá para abrir no Excel ou no
-        # Numbers enquanto lê. A planilha .xlsx completa só sai no fim.
-        caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}-lendo.csv")
-        parcial = open(caminho_parcial, "w", newline="", encoding="utf-8-sig")
-        # ";" porque o preço usa vírgula: é o separador que o Excel em português espera
-        escritor = csv.writer(parcial, delimiter=";")
-        escritor.writerow(["Loja", "Lista", "Artista", "Álbum", "Estado", "Preço", "Em estoque",
-                           "Título na loja", "Link"])
-        print(f"Os CDs lidos vão aparecendo em {caminho_parcial}")
-
-        def guardar(a: lojas.Anuncio) -> None:
-            # Cada CD vai para o histórico assim que é lido (gravado em disco a cada 100)
-            hist.gravar(rodada, a, hoje)
-            escritor.writerow([avaliacao.NOMES_LOJAS.get(a.loja, a.loja), a.lista, a.info.artista,
-                               a.info.album, a.info.estado, f"{a.preco:.2f}".replace(".", ","),
-                               "Sim" if a.disponivel else "Não", a.titulo, a.url])
-            lidos["n"] += 1
-            if lidos["n"] % 100 == 0:
-                hist.salvar()
-                parcial.flush()
-
-        try:
-            anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar,
-                               parar_nos_esgotados=not ler_esgotados, so=so)
-        except KeyboardInterrupt:
-            hist.salvar()
-            n = hist.db.execute("SELECT count(*) FROM precos WHERE rodada = ?",
-                                (rodada,)).fetchone()[0]
-            print(f"\nParei. Os {n} CDs lidos até aqui ficaram guardados no histórico. "
-                  "A planilha só sai numa rodada completa.")
-            raise SystemExit(1)
-        finally:
-            parcial.close()
-        hist.salvar()
-        if not anuncios:
-            raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
-        hist.fechar_rodada(rodada, len(anuncios))
-        if ler_esgotados:
-            _guardar_estado(pasta_dados, "esgotados_da_locomotiva", hoje)
-            _guardar_estado(pasta_dados, "esgotados_da_locomotiva_rodada", rodada)
         # O que esta rodada não leu (a outra loja, ou os esgotados da Locomotiva fora da
         # rodada do mês) entra com o último preço guardado, para a planilha sair completa.
         vistos = {(a.loja, a.id) for a in anuncios}
@@ -268,7 +286,9 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
             print(f"  Mais {len(antigos_da_planilha)} CDs não lidos agora entram na planilha "
                   f"com o último preço guardado ({_data_br(datas[0])}"
                   + (f" a {_data_br(datas[-1])}" if len(datas) > 1 else "") + ").")
-        anterior = hist.precos_anteriores(rodada, lojas_da_rodada)
+        if reconstruir and not antigos_da_planilha:
+            raise SystemExit("O histórico está vazio: rode `python -m garimpo rodar` primeiro.")
+        anterior = hist.precos_anteriores(rodada, lojas_da_rodada) if lojas_da_rodada else {}
         resumo = hist.resumo_por_anuncio()
         antigos = hist.anuncios_antigos_por_chave(rodada)
     finally:
@@ -475,7 +495,7 @@ def _vezes_que_ouviu(config: dict, pasta_musica: str) -> Dict[str, int]:
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="python -m garimpo", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("comando", choices=["rodar", "teste", "ouvidos"])
+    p.add_argument("comando", choices=["rodar", "teste", "ouvidos", "planilha"])
     p.add_argument("planilha", nargs="?",
                    help="com o comando ouvidos: a planilha .xlsx que ganha a coluna")
     p.add_argument("--config", help="outro config.json")
@@ -505,7 +525,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1
         print(f"Pronto: {n} CDs ganharam a coluna Vezes que você ouviu o artista em {args.planilha}")
         return 0
-    rodar(config, completa=args.completa, so=args.so)
+    rodar(config, completa=args.completa, so=args.so, reconstruir=args.comando == "planilha")
     return 0
 
 

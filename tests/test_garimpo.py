@@ -491,6 +491,32 @@ class TestRodada(unittest.TestCase):
         self.assertIn(("Baixou", "Locomotiva", "CD BLOC PARTY- SILENT ALARM (USADO)", 30.0, 25.0), mud)
         self.assertNotIn("Chegou", [m[0] for m in mud])
 
+    def test_planilha_de_novo_sem_ler_as_lojas(self):
+        loco = fixture("locomotiva_p1.html")
+        sebo = fixture("sebo_p1.html")
+        tudo = buscador({"cds-usados-ct-434a0?pageNum=1&": loco, "cds/?sort_by": sebo})
+        with mock.patch.object(cli, "_caminho", self.caminho), mock.patch("builtins.print"):
+            cli.rodar(self.config, tudo, "2026-12-13", self.pasta, self.pasta)
+            cli.rodar(self.config, tudo, "2026-12-14", self.pasta, self.pasta, so="sebo")
+            os.remove(os.path.join(self.pasta, "cds-2026-12-14-so-sebo.xlsx"))
+
+            def nada(url):
+                raise AssertionError(f"não devia ler {url}")
+            saida = cli.rodar(self.config, nada, "2026-12-14", self.pasta, self.pasta,
+                              so="sebo", reconstruir=True)
+        self.assertTrue(saida.endswith("cds-2026-12-14-so-sebo.xlsx"))
+        wb = load_workbook(saida)
+        sebo_aba = list(wb["Sebo Mosaico"].iter_rows(values_only=True))
+        loco_aba = list(wb["Locomotiva - Usados"].iter_rows(values_only=True))
+        self.assertGreater(len(sebo_aba), 1)
+        self.assertGreater(len(loco_aba), 1)
+        self.assertTrue(all(r[-1] == "14/12/2026" for r in sebo_aba[1:]))
+        self.assertTrue(all(r[-1] == "13/12/2026" for r in loco_aba[1:]))
+        import sqlite3
+        db = sqlite3.connect(os.path.join(self.pasta, "historico.sqlite"))
+        self.assertEqual(db.execute("SELECT count(*) FROM rodadas").fetchone()[0], 2)
+        db.close()
+
     def test_esgotados_nao_lidos_entram_na_planilha(self):
         pagina = fixture("locomotiva_real_usados.html")
         ids = []
