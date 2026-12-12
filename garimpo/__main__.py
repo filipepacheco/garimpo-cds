@@ -440,7 +440,9 @@ def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="python -m garimpo", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("comando", choices=["rodar", "teste"])
+    p.add_argument("comando", choices=["rodar", "teste", "ouvidos"])
+    p.add_argument("planilha", nargs="?",
+                   help="com o comando ouvidos: a planilha .xlsx que ganha a coluna")
     p.add_argument("--config", help="outro config.json")
     p.add_argument("--completa", action="store_true",
                    help="lê também os esgotados da Locomotiva, mesmo antes de fazer um mês")
@@ -449,6 +451,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = p.parse_args(argv)
     if args.comando == "teste":
         return 1 if teste() else 0
+    if args.comando == "ouvidos":
+        if not args.planilha:
+            p.error("diga qual planilha: python -m garimpo ouvidos saidas/cds-AAAA-MM-DD.xlsx")
+        config = ler_config(args.config)
+        pasta_musica = _caminho(config.get("musica", {}).get("pasta", "musica"))
+        tocadas = musica.vezes_tocadas(pasta_musica)
+        if not tocadas:
+            print(f"Não achei plays em {pasta_musica}. Ponha lá o Library.xml do Apple Music.")
+            return 1
+        n = planilha.acrescentar_ouvidos(args.planilha, tocadas)
+        print(f"Pronto: {n} CDs ganharam a coluna Vezes que você ouviu o artista em {args.planilha}")
+        return 0
     rodar(ler_config(args.config), completa=args.completa, so=args.so)
     return 0
 

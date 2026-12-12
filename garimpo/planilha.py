@@ -303,3 +303,41 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         aba.fechar()
 
     wb.save(caminho)
+
+
+ABAS_DAS_LOJAS = ("Locomotiva - Usados", "Locomotiva - Novos", "Sebo Mosaico")
+COLUNA_OUVIDOS = "Vezes que você ouviu o artista"
+
+
+def acrescentar_ouvidos(caminho: str, tocadas: Dict[str, int]) -> int:
+    """Põe a coluna de quantas vezes você ouviu o artista numa planilha já pronta.
+
+    Vai no fim de cada aba das lojas, para não mexer nos links. Devolve quantos
+    CDs ganharam um número."""
+    from openpyxl import load_workbook
+    wb = load_workbook(caminho)
+    preenchidos = 0
+    for nome in ABAS_DAS_LOJAS:
+        if nome not in wb.sheetnames:
+            continue
+        ws = wb[nome]
+        cabecalho = [c.value for c in ws[1]]
+        if COLUNA_OUVIDOS in cabecalho or "Artista" not in cabecalho:
+            continue
+        col_artista = cabecalho.index("Artista") + 1
+        nova = len(cabecalho) + 1
+        c = ws.cell(row=1, column=nova, value=COLUNA_OUVIDOS)
+        c.font = NEGRITO
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.column_dimensions[get_column_letter(nova)].width = 12
+        for linha in range(2, ws.max_row + 1):
+            artista = ws.cell(row=linha, column=col_artista).value
+            n = tocadas.get(normalizar(str(artista or "")), 0)
+            if n:
+                ws.cell(row=linha, column=nova, value=n)
+                preenchidos += 1
+        if ws.max_row > 1:
+            ws.auto_filter.ref = f"A1:{get_column_letter(nova)}{ws.max_row}"
+    wb.save(caminho)
+    return preenchidos
+

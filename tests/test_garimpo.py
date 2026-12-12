@@ -510,6 +510,26 @@ class TestRodada(unittest.TestCase):
         self.assertEqual(vezes["BLOC PARTY"] if "BLOC PARTY" in vezes else vezes["Bloc Party"], 67)
         self.assertEqual(musica.vezes_tocadas(os.path.join(self.pasta, "musica"))["nirvana"], 1)
 
+        # Numa planilha antiga, sem a coluna, o comando ouvidos põe ela no fim
+        from openpyxl import Workbook
+        from garimpo import planilha as pl
+        antiga = os.path.join(self.pasta, "antiga.xlsx")
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Sebo Mosaico"
+        ws.append(["Título", "Artista", "Álbum", "Link"])
+        ws.append(["CD Bloc Party", "Bloc Party", "Silent Alarm", "Abrir"])
+        ws.append(["CD Fulano", "Fulano", "Disco", "Abrir"])
+        ws.cell(row=2, column=4).hyperlink = "https://exemplo/bloc"
+        wb.save(antiga)
+        self.assertEqual(pl.acrescentar_ouvidos(antiga, {"bloc party": 67}), 1)
+        ws = load_workbook(antiga)["Sebo Mosaico"]
+        self.assertEqual([c.value for c in ws[1]][-1], "Vezes que você ouviu o artista")
+        self.assertEqual(ws.cell(row=2, column=5).value, 67)
+        self.assertIsNone(ws.cell(row=3, column=5).value)
+        self.assertEqual(ws.cell(row=2, column=4).hyperlink.target, "https://exemplo/bloc")
+        self.assertEqual(pl.acrescentar_ouvidos(antiga, {"bloc party": 67}), 0)  # não repete
+
     def test_guarda_conforme_le(self):
         import sqlite3
         loco = fixture("locomotiva_p1.html")
