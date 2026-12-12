@@ -26,8 +26,10 @@ class Discogs:
         self.intervalo = intervalo
         self._ultima = 0.0
 
+    TENTATIVAS = 3
+
     def _get(self, caminho: str, **params) -> dict:
-        for _ in range(3):
+        for tentativa in range(1, self.TENTATIVAS + 1):
             espera = self.intervalo - (time.monotonic() - self._ultima)
             if espera > 0:
                 time.sleep(espera)
@@ -36,7 +38,8 @@ class Discogs:
             if resp.status_code != 429:
                 resp.raise_for_status()
                 return resp.json()
-            time.sleep(60)  # limite de pedidos por minuto: espera e tenta de novo
+            if tentativa < self.TENTATIVAS:
+                time.sleep(60)  # limite de pedidos por minuto: espera e tenta de novo
         raise RuntimeError("o Discogs recusou os pedidos (limite por minuto) três vezes seguidas")
 
     def menor_preco(self, artista: str, album: str) -> Tuple[Optional[float], Optional[str]]:

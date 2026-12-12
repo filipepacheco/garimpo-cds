@@ -215,7 +215,8 @@ def _numero_do_produto(id_: str) -> Optional[int]:
 def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
                       listas: Optional[List[str]] = None,
                       chave: str = "Locomotiva",
-                      parar_nos_esgotados: bool = False) -> Iterator[Anuncio]:
+                      parar_nos_esgotados: bool = False,
+                      avisar_no_limite: bool = True) -> Iterator[Anuncio]:
     for lista in listas or list(LOCOMOTIVA_LISTAS):
         caminho = LOCOMOTIVA_LISTAS[lista]
         vistos = set()
@@ -253,10 +254,15 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
             if esgotados and parar_nos_esgotados:
                 break
         else:
-            if max_paginas > 1:   # no `teste` o limite de 1 página é de propósito
-                progresso(f"  Locomotiva, {lista}: parei no limite de {max_paginas} páginas "
-                          "(max_paginas_por_lista no config.json); o resto ficou de fora",
-                          fim=True, chave=chave)
+            if avisar_no_limite:
+                _avisar_limite(f"Locomotiva, {lista}", max_paginas, chave)
+
+
+def _avisar_limite(nome: str, max_paginas: int, chave: str) -> None:
+    # A última página permitida veio cheia; sem ler a próxima não dá para saber se acabou
+    progresso(f"  {nome}: cheguei no limite de {max_paginas} páginas "
+              "(max_paginas_por_lista no config.json); pode ter ficado CD de fora",
+              fim=True, chave=chave)
 
 
 SEBO_BASE = "https://www.sebomosaico.com.br/"
@@ -298,7 +304,8 @@ def _html_da_resposta(corpo):
     return corpo
 
 
-def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterator[Anuncio]:
+def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400,
+                avisar_no_limite: bool = True) -> Iterator[Anuncio]:
     vistos = set()
     por_pagina = 100
     for ordem in ("created-descending", "created-ascending"):
@@ -329,10 +336,8 @@ def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterato
                 yield Anuncio("sebo_mosaico", "cds", c["id"], c["titulo"], c["url"],
                               c["preco"], c["preco_antigo"], c["disponivel"], info)
         else:
-            if max_paginas > 1:
-                progresso(f"  {nome}: parei no limite de {max_paginas} páginas "
-                          "(max_paginas_por_lista no config.json); o resto ficou de fora",
-                          fim=True, chave="Sebo Mosaico")
+            if avisar_no_limite:
+                _avisar_limite(nome, max_paginas, "Sebo Mosaico")
     if len(vistos) >= 2 * SEBO_LIMITE_DA_LISTA - por_pagina:
         progresso("  Sebo Mosaico: a loja tem mais de 20 mil CDs; alguns do meio ficaram de fora",
                   fim=True, chave="Sebo Mosaico")

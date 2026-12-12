@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 from datetime import date
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 from . import musica, avaliacao, lojas, planilha
 from .historico import Historico
@@ -331,19 +331,19 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
               "na página de cada um...")
         hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
         inicio_estoque = time.monotonic()
-        esgotados_na_pagina = 0
+        esgotaram_na_conferencia = 0
         try:
             for n, a in enumerate(candidatos[:limite], 1):
                 lojas.progresso(f"Estoque: {n} de {total}")
                 try:
                     if lojas.esgotado_na_pagina(buscar, a.url):
                         if a.disponivel:
-                            esgotados_na_pagina += 1
+                            esgotaram_na_conferencia += 1
                         a.disponivel = False
                         hist.marcar_esgotado(rodada, a.loja, a.id)
                 except Exception as erro:
                     print(f"  Não consegui conferir {a.url} ({erro})")
-            lojas.progresso(f"Estoque: {esgotados_na_pagina} de {total} "
+            lojas.progresso(f"Estoque: {esgotaram_na_conferencia} de {total} "
                             f"estavam esgotados ({_duracao(time.monotonic() - inicio_estoque)})",
                             fim=True)
         finally:
@@ -406,22 +406,28 @@ def _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos):
     return lista
 
 
-def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional[str] = None,
-          intervalo: float = 2.0) -> int:
+def teste(buscar: Optional[Callable[[str], Union[bytes, str]]] = None,
+          pasta_debug: Optional[str] = None, intervalo: float = 2.0) -> int:
     """Lê a primeira página de cada lista e mostra três CDs de cada uma."""
     buscar = buscar or lojas.Navegador(intervalo)
     pasta_debug = pasta_debug or _caminho("debug")
     problemas = 0
+    ultima: Dict[str, Union[bytes, str]] = {}
+
+    def lendo(url: str) -> Union[bytes, str]:
+        # Guarda a última página lida, para salvar sem pedir de novo à loja
+        ultima["corpo"] = buscar(url)
+        return ultima["corpo"]
     paginas = [
-        ("Locomotiva, usados", lojas.LOCOMOTIVA_BASE + lojas.LOCOMOTIVA_LISTAS["usados"],
-         lambda: lojas.listar_locomotiva(buscar, 1, ["usados"])),
-        ("Locomotiva, novos", lojas.LOCOMOTIVA_BASE + lojas.LOCOMOTIVA_LISTAS["novos"],
-         lambda: lojas.listar_locomotiva(buscar, 1, ["novos"])),
-        ("Sebo Mosaico", lojas.sebo_url(1),
-         lambda: lojas.listar_sebo(buscar, 1)),
+        ("Locomotiva, usados",
+         lambda: lojas.listar_locomotiva(lendo, 1, ["usados"], avisar_no_limite=False)),
+        ("Locomotiva, novos",
+         lambda: lojas.listar_locomotiva(lendo, 1, ["novos"], avisar_no_limite=False)),
+        ("Sebo Mosaico", lambda: lojas.listar_sebo(lendo, 1, avisar_no_limite=False)),
     ]
-    for nome, url, ler in paginas:
+    for nome, ler in paginas:
         print(f"{nome}: abrindo a primeira página...", flush=True)
+        ultima.clear()
         try:
             itens = list(ler())
         except Exception as erro:
@@ -439,8 +445,11 @@ def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional
         # Guarda a página para conferir a leitura (só quando não achou nenhum CD)
         os.makedirs(pasta_debug, exist_ok=True)
         arquivo = os.path.join(pasta_debug, nome.replace(", ", "-").replace(" ", "-") + ".html")
+        if "corpo" not in ultima:
+            print(f"   A loja não respondeu; não tenho página para guardar em {arquivo}.")
+            continue
         try:
-            corpo = buscar(url)
+            corpo = ultima["corpo"]
             with open(arquivo, "wb") as f:
                 f.write(corpo if isinstance(corpo, bytes) else corpo.encode("utf-8"))
             print(f"   Guardei a página em {arquivo}. Me mande esse arquivo.")
