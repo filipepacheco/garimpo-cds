@@ -172,7 +172,11 @@ def _linhas_csv(caminho: str) -> List[Dict[str, str]]:
     try:
         texto = bruto.decode("utf-8-sig")
     except UnicodeDecodeError:
-        texto = bruto.decode("cp1252")
+        try:
+            texto = bruto.decode("cp1252")
+        except UnicodeDecodeError:
+            # Cinco bytes não existem no cp1252; o latin-1 lê qualquer byte
+            texto = bruto.decode("latin-1")
     primeira = texto.split("\n", 1)[0]
     separador = ";" if primeira.count(";") > primeira.count(",") else ","
     leitor = csv.DictReader(io.StringIO(texto, newline=""), delimiter=separador)
@@ -182,10 +186,18 @@ def _linhas_csv(caminho: str) -> List[Dict[str, str]]:
 
 
 def _preco_da_planilha(texto: str) -> Optional[float]:
-    """"28", "28,50", "R$ 1.234,56" ou "28.5"; o resto (como "#VALUE!") fica vazio."""
+    """"28", "28,50", "28.5", "R$ 1.234,56", "1.234" ou "1,234.56".
+    O que não é número (como "#VALUE!") fica vazio."""
     t = re.sub(r"[^\d,.]", "", texto or "")
-    if "," in t:
-        t = t.replace(".", "").replace(",", ".")
+    if "," in t and "." in t:
+        # O separador que vem por último é o dos centavos
+        decimal = "," if t.rfind(",") > t.rfind(".") else "."
+        milhar = "." if decimal == "," else ","
+        t = t.replace(milhar, "").replace(decimal, ".")
+    elif "," in t:
+        t = t.replace(",", ".")
+    elif re.fullmatch(r"\d{1,3}(\.\d{3})+", t):
+        t = t.replace(".", "")          # "1.234" é mil duzentos e trinta e quatro
     try:
         return float(t) if t else None
     except ValueError:
@@ -198,11 +210,15 @@ def ler_wishlist(caminho: str) -> List[Desejo]:
         album = (linha.get("album") or "").strip()
         if not album:
             continue
+        texto_preco = (linha.get("preco_planilha_antiga") or "").strip()
+        preco = _preco_da_planilha(texto_preco)
+        if texto_preco and preco is None:
+            print(f"  Wishlist, linha {i}: o preço \"{texto_preco}\" não é um número. Ficou vazio.")
         desejos.append(Desejo(
             artista=(linha.get("artista") or "").strip(),
             album=album,
             estado=(linha.get("estado") or "qualquer").strip().lower() or "qualquer",
-            preco_planilha=_preco_da_planilha(linha.get("preco_planilha_antiga") or ""),
+            preco_planilha=preco,
             notas=(linha.get("notas") or "").strip(),
             linha=i,
         ))
