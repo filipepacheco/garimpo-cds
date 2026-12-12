@@ -83,7 +83,8 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
            colecao: List[Tuple[str, str]], curtidos: List[str], mudancas: List[dict],
            config: dict, discogs: Optional[Dict[int, Tuple[Optional[float], Optional[str]]]] = None,
            ouvidos: Optional[Dict[str, int]] = None,
-           albuns: Optional[List[Tuple[str, str, int, List[Anuncio]]]] = None) -> None:
+           albuns: Optional[List[Tuple[str, str, int, List[Anuncio]]]] = None,
+           tocadas: Optional[Dict[str, int]] = None) -> None:
     fretes = config.get("frete_estimado", {})
     orcamento = float(config.get("orcamento_mensal") or 0)
     max_achados = int(config.get("max_achados", 50))
@@ -207,10 +208,14 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         if curte(a.info.artista):
             achados.append(a)
 
-    def vezes(a: Anuncio) -> int:
+    def pontos(a: Anuncio) -> int:
         return ouvidos.get(normalizar(a.info.artista), 0)
+
+    def vezes(a: Anuncio) -> int:
+        # Quantas vezes o artista tocou (sem os pontos de biblioteca e favoritas)
+        return (tocadas or {}).get(normalizar(a.info.artista), 0)
     # Os artistas que você mais ouve vêm primeiro, depois o mais barato
-    achados.sort(key=lambda a: (-vezes(a),) + _ordem(a, avaliacoes[(a.loja, a.id)], 0))
+    achados.sort(key=lambda a: (-pontos(a),) + _ordem(a, avaliacoes[(a.loja, a.id)], 0))
     colunas_achado = [
         ("Artista", 24, None), ("Álbum", 32, None), ("Loja", 14, None), ("Estado", 9, None),
         ("Importado", 10, None), ("Preço", 11, "reais"), ("Avaliação", 18, "avaliacao"),
@@ -279,7 +284,7 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         ws = wb.create_sheet(nome)
         aba = _Aba(ws, [
             ("Título", 56, None), ("Artista", 24, None), ("Álbum", 30, None),
-            ("Estado", 9, None), ("Importado", 10, None), ("Duplo ou box", 9, None),
+            ("Vezes que você ouviu o artista", 12, None), ("Estado", 9, None), ("Importado", 10, None), ("Duplo ou box", 9, None),
             ("Digipack", 9, None), ("Slipcase", 9, None), ("Preço", 11, "reais"),
             ("Preço antes da promoção", 12, "reais"), ("Avaliação", 18, "avaliacao"),
             ("Por quê", 48, None), ("Menor preço visto", 11, "reais"),
@@ -290,7 +295,8 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
             av = avaliacoes[(a.loja, a.id)]
             rotulo = av.rotulo if a.disponivel else "Esgotado"
             aba.escrever([
-                a.titulo, a.info.artista, a.info.album, _estado(a), _sim(a.info.importado),
+                a.titulo, a.info.artista, a.info.album, vezes(a) or None, _estado(a),
+                _sim(a.info.importado),
                 _sim(a.info.duplo or a.info.box), _sim(a.info.digipack), _sim(a.info.slipcase),
                 a.preco, a.preco_antigo, rotulo, av.base, av.menor_visto,
                 "/".join(reversed((av.primeira_vez or data).split("-"))),
@@ -300,3 +306,41 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
         aba.fechar()
 
     wb.save(caminho)
+
+
+ABAS_DAS_LOJAS = ("Locomotiva - Usados", "Locomotiva - Novos", "Sebo Mosaico")
+COLUNA_OUVIDOS = "Vezes que você ouviu o artista"
+
+
+def acrescentar_ouvidos(caminho: str, tocadas: Dict[str, int]) -> int:
+    """Põe a coluna de quantas vezes você ouviu o artista numa planilha já pronta.
+
+    Vai no fim de cada aba das lojas, para não mexer nos links. Devolve quantos
+    CDs ganharam um número."""
+    from openpyxl import load_workbook
+    wb = load_workbook(caminho)
+    preenchidos = 0
+    for nome in ABAS_DAS_LOJAS:
+        if nome not in wb.sheetnames:
+            continue
+        ws = wb[nome]
+        cabecalho = [c.value for c in ws[1]]
+        if COLUNA_OUVIDOS in cabecalho or "Artista" not in cabecalho:
+            continue
+        col_artista = cabecalho.index("Artista") + 1
+        nova = len(cabecalho) + 1
+        c = ws.cell(row=1, column=nova, value=COLUNA_OUVIDOS)
+        c.font = NEGRITO
+        c.alignment = Alignment(wrap_text=True, vertical="top")
+        ws.column_dimensions[get_column_letter(nova)].width = 12
+        for linha in range(2, ws.max_row + 1):
+            artista = ws.cell(row=linha, column=col_artista).value
+            n = tocadas.get(normalizar(str(artista or "")), 0)
+            if n:
+                ws.cell(row=linha, column=nova, value=n)
+                preenchidos += 1
+        if ws.max_row > 1:
+            ws.auto_filter.ref = f"A1:{get_column_letter(nova)}{ws.max_row}"
+    wb.save(caminho)
+    return preenchidos
+

@@ -372,7 +372,8 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 
     saida = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}.xlsx")
     planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
-                    mudancas, config, discogs_precos, ouvidos, albuns_achados)
+                    mudancas, config, discogs_precos, ouvidos, albuns_achados,
+                    musica.vezes_tocadas(pasta_musica))
 
     disponiveis = sum(1 for d in desejos if d.achados)
     baratos = sum(1 for d in desejos if any(
@@ -451,16 +452,31 @@ def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional
 def main(argv: Optional[List[str]] = None) -> int:
     p = argparse.ArgumentParser(prog="python -m garimpo", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("comando", choices=["rodar", "teste"])
+    p.add_argument("comando", choices=["rodar", "teste", "ouvidos"])
+    p.add_argument("planilha", nargs="?",
+                   help="com o comando ouvidos: a planilha .xlsx que ganha a coluna")
     p.add_argument("--config", help="outro config.json")
     p.add_argument("--completa", action="store_true",
                    help="lê também os esgotados da Locomotiva, mesmo antes de fazer um mês")
     p.add_argument("--so", choices=["sebo", "locomotiva"],
                    help="lê só uma das lojas (a planilha sai com -so-sebo ou -so-locomotiva no nome)")
     args = p.parse_args(argv)
-    config = ler_config(args.config)
     if args.comando == "teste":
+        # O teste funciona sem config.json: usa o intervalo padrão
+        config = ler_config(args.config) if args.config or os.path.exists(_caminho("config.json")) else {}
         return 1 if teste(intervalo=float(config.get("intervalo_entre_paginas_segundos", 2.0))) else 0
+    config = ler_config(args.config)
+    if args.comando == "ouvidos":
+        if not args.planilha:
+            p.error("diga qual planilha: python -m garimpo ouvidos saidas/cds-AAAA-MM-DD.xlsx")
+        pasta_musica = _caminho(config.get("musica", {}).get("pasta", "musica"))
+        tocadas = musica.vezes_tocadas(pasta_musica)
+        if not tocadas:
+            print(f"Não achei plays em {pasta_musica}. Ponha lá o Library.xml do Apple Music.")
+            return 1
+        n = planilha.acrescentar_ouvidos(args.planilha, tocadas)
+        print(f"Pronto: {n} CDs ganharam a coluna Vezes que você ouviu o artista em {args.planilha}")
+        return 0
     rodar(config, completa=args.completa, so=args.so)
     return 0
 
