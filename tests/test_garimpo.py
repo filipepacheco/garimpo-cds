@@ -285,6 +285,56 @@ class TestWishlist(unittest.TestCase):
         self.assertEqual(len(colecao), 30)
 
 
+class TestCsvDoExcel(unittest.TestCase):
+    def setUp(self):
+        self.pasta = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.pasta)
+
+    def _wishlist(self, conteudo: bytes):
+        caminho = os.path.join(self.pasta, "wishlist.csv")
+        with open(caminho, "wb") as f:
+            f.write(conteudo)
+        return avaliacao.ler_wishlist(caminho)
+
+    def test_csv_utf8_com_bom(self):
+        desejos = self._wishlist("artista,album,estado,preco_planilha_antiga,notas\r\n"
+                                 "Björk,Debut,usado,28,\r\n".encode("utf-8-sig"))
+        self.assertEqual((desejos[0].artista, desejos[0].album, desejos[0].preco_planilha),
+                         ("Björk", "Debut", 28.0))
+
+    def test_csv_do_excel_em_portugues(self):
+        desejos = self._wishlist("artista;album;estado;preco_planilha_antiga;notas\r\n"
+                                 "Björk;Debut;usado;28,50;\r\n".encode("cp1252"))
+        self.assertEqual((desejos[0].artista, desejos[0].album, desejos[0].preco_planilha),
+                         ("Björk", "Debut", 28.5))
+
+    def test_preco_invalido_nao_derruba_a_rodada(self):
+        desejos = self._wishlist(b"artista,album,estado,preco_planilha_antiga,notas\n"
+                                 b"Blur,Think Tank,qualquer,#VALUE!,\n")
+        self.assertIsNone(desejos[0].preco_planilha)
+
+    def test_preco_da_planilha(self):
+        self.assertEqual(avaliacao._preco_da_planilha("R$ 1.234,56"), 1234.56)
+        self.assertEqual(avaliacao._preco_da_planilha("28.5"), 28.5)
+        self.assertIsNone(avaliacao._preco_da_planilha(""))
+
+
+class TestMudancas(unittest.TestCase):
+    def _anuncio(self, id_, preco, disponivel):
+        return lojas.Anuncio("locomotiva", "usados", id_, f"CD {id_}", f"u/{id_}", preco, None,
+                             disponivel, ler_titulo_locomotiva(f"CD X - {id_} (USADO)"))
+
+    def test_esgotados_da_rodada_do_mes_nao_chegam(self):
+        anterior = {("locomotiva", "a"): {"preco": 30.0, "disponivel": 1, "titulo": "CD a",
+                                          "url": "u/a"}}
+        atuais = [self._anuncio("a", 30.0, False),   # estava à venda e esgotou
+                  self._anuncio("b", 40.0, False)]   # esgotado que só a rodada do mês lê
+        mud = cli._mudancas(atuais, anterior, [])
+        self.assertEqual([(m["tipo"], m["titulo"]) for m in mud], [("Esgotou", "CD a")])
+
+
 class TestRodada(unittest.TestCase):
     def setUp(self):
         self.pasta = tempfile.mkdtemp()
@@ -494,7 +544,8 @@ class TestRodada(unittest.TestCase):
         with mock.patch("builtins.print"):
             problemas = cli.teste(buscar, os.path.join(self.pasta, "debug"))
         self.assertEqual(problemas, 3)
-        self.assertEqual(len(os.listdir(os.path.join(self.pasta, "debug"))), 3)  # sempre guarda
+        # Guarda a página de cada lista que veio sem nenhum CD
+        self.assertEqual(len(os.listdir(os.path.join(self.pasta, "debug"))), 3)
 
 
 if __name__ == "__main__":
