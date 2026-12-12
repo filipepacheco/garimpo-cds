@@ -61,6 +61,21 @@ def _limpar_url(url: str) -> str:
     return urlunsplit((partes.scheme, partes.netloc, partes.path, "", ""))
 
 
+_ESGOTADO_ATRIBUTO = re.compile(r"esgotad|sold[\s_-]?out|indispon|sem[\s_-]?estoque|out[\s_-]of[\s_-]stock", re.I)
+
+
+def _marca_de_esgotado(bloco) -> bool:
+    """A Locomotiva marca o esgotado com uma faixa em imagem, sem texto na página."""
+    for tag in bloco.find_all(True):
+        for atributo in ("src", "alt", "title", "class", "data-src", "style"):
+            valor = tag.get(atributo)
+            if isinstance(valor, list):
+                valor = " ".join(valor)
+            if valor and _ESGOTADO_ATRIBUTO.search(valor):
+                return True
+    return False
+
+
 def ler_cartoes(html, base: str, padrao_id: re.Pattern) -> List[dict]:
     """Acha cada produto da página pelo link dele e lê título, preço e estoque.
 
@@ -120,7 +135,8 @@ def ler_cartoes(html, base: str, padrao_id: re.Pattern) -> List[dict]:
             continue
         atual = min(precos)
         antigo = max(precos) if max(precos) > atual else None
-        esgotado = re.search(r"\b(esgotado|sem estoque|indispon[ií]vel)\b", texto, re.I)
+        esgotado = re.search(r"\b(esgotado|sem estoque|indispon[ií]vel)\b", texto, re.I) \
+            or _marca_de_esgotado(bloco)
         cartoes.append({
             "id": pid,
             # Algumas lojas escapam o título duas vezes ("Blackmore&#39;s")

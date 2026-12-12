@@ -180,19 +180,22 @@ def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional
             print(f"{nome}: erro ao ler ({erro})")
             problemas += 1
             continue
-        lojas.progresso(f"{nome}: {len(itens)} CDs na primeira página", fim=True)
+        esgotados = sum(1 for a in itens if not a.disponivel)
+        lojas.progresso(f"{nome}: {len(itens)} CDs na primeira página, {esgotados} esgotados",
+                        fim=True)
         for a in itens[:3]:
             print(f"   {a.preco:>8.2f}  {a.info.artista} | {a.info.album} | {a.info.estado}")
+        # Guarda a página para conferir a leitura quando algo parecer errado
+        os.makedirs(pasta_debug, exist_ok=True)
+        arquivo = os.path.join(pasta_debug, nome.replace(", ", "-").replace(" ", "-") + ".html")
+        try:
+            with open(arquivo, "wb") as f:
+                f.write(buscar(url))
+        except Exception:
+            pass
         if not itens:
             problemas += 1
-            os.makedirs(pasta_debug, exist_ok=True)
-            arquivo = os.path.join(pasta_debug, nome.replace(", ", "-").replace(" ", "-") + ".html")
-            try:
-                with open(arquivo, "wb") as f:
-                    f.write(buscar(url))
-                print(f"   Guardei a página em {arquivo}. Me mande esse arquivo.")
-            except Exception:
-                pass
+            print(f"   Guardei a página em {arquivo}. Me mande esse arquivo.")
     return problemas
 
 

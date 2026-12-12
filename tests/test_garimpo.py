@@ -84,6 +84,12 @@ class TestLojas(unittest.TestCase):
         self.assertFalse(itens[2].disponivel)
         self.assertIn("page/2", buscar.chamadas[1])
 
+    def test_esgotado_marcado_por_imagem(self):
+        html = (b'<div><a href="/pd-abc123-cd-x.html"><img src="/img/faixa-esgotado.png"></a>'
+                b'<a href="/pd-abc123-cd-x.html">CD X - Y (USADO)</a><span>R$ 10,00</span></div>')
+        c = lojas.ler_cartoes(html, lojas.LOCOMOTIVA_BASE, lojas._ID_LOCOMOTIVA)
+        self.assertFalse(c[0]["disponivel"])
+
     def test_titulo_escapado_duas_vezes(self):
         html = (b'<div><a href="/produtos/cd-blackmores-night/"><h6>CD - Blackmore&amp;#39;s Night'
                 b' - Shadow Of The Moon - Semi</h6></a><span>R$38,00</span></div>')
@@ -223,7 +229,7 @@ class TestRodada(unittest.TestCase):
         with mock.patch("builtins.print"):
             problemas = cli.teste(buscar, os.path.join(self.pasta, "debug"))
         self.assertEqual(problemas, 3)
-        self.assertEqual(len(os.listdir(os.path.join(self.pasta, "debug"))), 3)
+        self.assertEqual(len(os.listdir(os.path.join(self.pasta, "debug"))), 3)  # sempre guarda
 
 
 if __name__ == "__main__":
