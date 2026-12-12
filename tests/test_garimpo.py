@@ -92,6 +92,20 @@ class TestLojas(unittest.TestCase):
         self.assertEqual(len(itens), 4)
         self.assertEqual(len(buscar.chamadas), 2)  # sem cair nas páginas de 20
 
+    def test_pagina_real_da_locomotiva(self):
+        html = fixture("locomotiva_real_usados.html")
+        c = lojas.ler_cartoes(html, lojas.LOCOMOTIVA_BASE, lojas._ID_LOCOMOTIVA)
+        self.assertEqual(len(c), 25)
+        self.assertTrue(all(x["disponivel"] for x in c))  # selos de novo e promoção não contam
+        # Um selo logo depois do comentário de esgotado marca só aquele CD
+        marcado = html.replace(b"<!-- Marca\xc3\xa7\xc3\xa3o do produto esgotado -->",
+                               b"<!-- Marca\xc3\xa7\xc3\xa3o do produto esgotado -->"
+                               b'<div class="product-thumb-x thumb-stamp"><img src="/selo.png"></div>', 1)
+        self.assertNotEqual(marcado, html)
+        c = lojas.ler_cartoes(marcado, lojas.LOCOMOTIVA_BASE, lojas._ID_LOCOMOTIVA)
+        self.assertEqual([x["disponivel"] for x in c].count(False), 1)
+        self.assertFalse(c[0]["disponivel"])
+
     def test_esgotado_marcado_por_imagem(self):
         html = (b'<div><a href="/pd-abc123-cd-x.html"><img src="/img/faixa-esgotado.png"></a>'
                 b'<a href="/pd-abc123-cd-x.html">CD X - Y (USADO)</a><span>R$ 10,00</span></div>')
@@ -188,6 +202,25 @@ class TestRodada(unittest.TestCase):
         achados = [r for r in compra.iter_rows(min_row=1, values_only=True)
                    if r[0] == "Radiohead"]
         self.assertEqual(achados, [])   # o Kid A está esgotado
+
+    def test_confere_estoque_na_pagina_do_produto(self):
+        import sqlite3
+        loco = fixture("locomotiva_p1.html")
+        sebo = fixture("sebo_p1.html")
+        esgotado = (b"<html><body><h1>CD INTERPOL - ANTICS</h1><p>Produto esgotado. "
+                    b"Clique aqui para ser avisado</p></body></html>")
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": loco, "cds/?sort_by": sebo,
+                           "pd-bb22c3-cd-interpol-antics": esgotado})
+        with mock.patch.object(cli, "_caminho", self.caminho):
+            saida = cli.rodar(self.config, buscar, "2026-12-13", self.pasta, self.pasta)
+        compra = load_workbook(saida)["Compra do mês"]
+        interpol = [r for r in compra.iter_rows(min_row=6, values_only=True) if r[0] == "Interpol"]
+        self.assertTrue(interpol)
+        self.assertNotIn("Locomotiva", [r[2] for r in interpol])  # sobrou o do Sebo
+        self.assertTrue(any("pd-bb22c3" in u for u in buscar.chamadas))
+        db = sqlite3.connect(os.path.join(self.pasta, "historico.sqlite"))
+        self.assertEqual(db.execute("SELECT disponivel FROM precos WHERE id LIKE 'bb22c3%'"
+                                    " OR id = 'bb22c3'").fetchone()[0], 0)
 
     def test_guarda_conforme_le(self):
         import sqlite3

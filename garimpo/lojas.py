@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Callable, Dict, Iterator, List, Optional
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, Comment
 
 from .titulo import Titulo, ler_titulo_locomotiva, ler_titulo_sebo
 
@@ -63,12 +63,29 @@ def _limpar_url(url: str) -> str:
 
 
 _ESGOTADO_ATRIBUTO = re.compile(r"esgotad|sold[\s_-]?out|indispon|sem[\s_-]?estoque|out[\s_-]of[\s_-]stock", re.I)
+# Selos da Locomotiva que não querem dizer esgotado
+_SELOS_COMUNS = re.compile(r"new-product|sale|frete|zoom", re.I)
 
 
 def _marca_de_esgotado(bloco) -> bool:
-    """A Locomotiva marca o esgotado com uma faixa em imagem, sem texto na página."""
+    """A Locomotiva marca o esgotado com um selo em imagem sobre a capa, sem texto.
+
+    O tema deixa um comentário "Marcação do produto esgotado" em todo cartão; o selo,
+    quando existe, vem logo depois dele, antes do próximo comentário.
+    """
+    for comentario in bloco.find_all(string=lambda t: isinstance(t, Comment)):
+        if "esgotado" not in comentario.lower():
+            continue
+        for irmao in comentario.next_siblings:
+            if isinstance(irmao, Comment):
+                break
+            if getattr(irmao, "name", None):
+                return True
     for tag in bloco.find_all(True):
-        for atributo in ("src", "alt", "title", "class", "data-src", "style"):
+        classes = " ".join(tag.get("class") or [])
+        if "thumb-stamp" in classes and not _SELOS_COMUNS.search(classes):
+            return True
+        for atributo in ("src", "class", "data-src"):
             valor = tag.get(atributo)
             if isinstance(valor, list):
                 valor = " ".join(valor)
@@ -244,6 +261,22 @@ def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterato
             info = ler_titulo_sebo(c["titulo"], c["url"])
             yield Anuncio("sebo_mosaico", "cds", c["id"], c["titulo"], c["url"],
                           c["preco"], c["preco_antigo"], c["disponivel"], info)
+
+
+_ESGOTADO_NA_PAGINA = re.compile(r"produto\s+esgotado|sem\s+estoque|indispon[ií]vel", re.I)
+
+
+def esgotado_na_pagina(buscar: Callable[[str], bytes], url: str) -> bool:
+    """Abre a página do produto e procura o aviso de esgotado.
+
+    A Locomotiva escreve "Produto esgotado. Clique aqui para ser avisado..." na
+    página do CD, mesmo quando a lista não mostra nada em texto.
+    """
+    corpo = buscar(url)
+    if isinstance(corpo, bytes):
+        corpo = corpo.decode("utf-8", "replace")
+    texto = BeautifulSoup(corpo, "html.parser").get_text(" ")
+    return bool(_ESGOTADO_NA_PAGINA.search(texto))
 
 
 # --------------------------------------------------------------------- internet

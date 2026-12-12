@@ -78,6 +78,11 @@ class Historico:
                         (agora, total, rodada))
         self.db.commit()
 
+    def marcar_esgotado(self, rodada: int, loja: str, id_: str) -> None:
+        self.db.execute("UPDATE precos SET disponivel = 0 WHERE rodada = ? AND loja = ? AND id = ?",
+                        (rodada, loja, id_))
+        self.db.commit()
+
     def gravar(self, rodada: int, anuncio: Anuncio, data: str) -> None:
         i = anuncio.info
         self.db.execute(

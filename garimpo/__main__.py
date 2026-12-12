@@ -128,6 +128,30 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         _caminho("colecao.csv")) else []
     avaliacao.casar_wishlist(desejos, anuncios)
     curtidos = avaliacao.artistas_que_voce_curte(desejos, colecao)
+
+    # Confere na página do produto os CDs da Locomotiva que podem ir para a compra do mês
+    candidatos = _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos)
+    limite = int(config.get("max_paginas_de_produto", 200))
+    if candidatos:
+        total = min(len(candidatos), limite)
+        print(f"Conferindo o estoque de {total} CD{'s' if total != 1 else ''} da Locomotiva "
+              "na página de cada um...")
+        hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
+        try:
+            for n, a in enumerate(candidatos[:limite], 1):
+                lojas.progresso(f"Estoque: {n} de {min(len(candidatos), limite)}")
+                try:
+                    if lojas.esgotado_na_pagina(buscar, a.url):
+                        a.disponivel = False
+                        hist.marcar_esgotado(rodada, a.loja, a.id)
+                except Exception as erro:
+                    print(f"  Não consegui conferir {a.url} ({erro})")
+            lojas.progresso(f"Estoque: {sum(not a.disponivel for a in candidatos)} "
+                            "estavam esgotados", fim=True)
+        finally:
+            hist.fechar()
+        avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
+        avaliacao.casar_wishlist(desejos, anuncios)
     mudancas = _mudancas(anuncios, anterior, desejos)
 
     discogs_precos: Dict[int, Tuple[Optional[float], Optional[str]]] = {}
@@ -157,6 +181,27 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     print(f"\n{len(anuncios)} CDs lidos. Da wishlist: {disponiveis} à venda, {baratos} barato(s).")
     print(f"Planilha: {saida}")
     return saida
+
+
+def _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos):
+    """CDs da Locomotiva que a planilha mostraria na compra do mês."""
+    vistos, lista = set(), []
+    for d in desejos:
+        for a in d.achados:
+            if a.loja == "locomotiva" and (a.loja, a.id) not in vistos:
+                vistos.add((a.loja, a.id))
+                lista.append(a)
+    for a in anuncios:
+        if a.loja != "locomotiva" or not a.disponivel or (a.loja, a.id) in vistos:
+            continue
+        if not avaliacoes[(a.loja, a.id)].rotulo.startswith("Barato"):
+            continue
+        if avaliacao.na_colecao(colecao, a):
+            continue
+        if any(avaliacao.mesmo_artista(n, a.info.artista) for n in curtidos):
+            vistos.add((a.loja, a.id))
+            lista.append(a)
+    return lista
 
 
 def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional[str] = None) -> int:
