@@ -117,6 +117,41 @@ class TestLojas(unittest.TestCase):
         c = lojas.ler_cartoes(html, lojas.LOCOMOTIVA_BASE, lojas._ID_LOCOMOTIVA)
         self.assertFalse(c[0]["disponivel"])
 
+    def test_duas_lojas_ao_mesmo_tempo_cada_uma_no_seu_ritmo(self):
+        import threading
+        import time
+
+        class Resposta:
+            status_code, ok, text, content = 200, True, "", b"ok"
+
+            def raise_for_status(self):
+                pass
+
+        class Sessao:
+            headers = {}
+            pedidos = []
+
+            def get(self, url, timeout=None):
+                if not url.endswith("robots.txt"):
+                    self.pedidos.append((url.split("/")[2], time.monotonic()))
+                return Resposta()
+
+        sessao = Sessao()
+        nav = lojas.Navegador(0.2, sessao=sessao)
+        inicio = time.monotonic()
+        threads = [threading.Thread(target=lambda h=h: [nav(f"https://{h}/p{i}") for i in range(3)])
+                   for h in ("loja-a.test", "loja-b.test")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        # Sozinhas levariam 0,4 s cada, uma depois da outra 0,8 s; juntas, perto de 0,4 s
+        self.assertLess(time.monotonic() - inicio, 0.7)
+        for host in ("loja-a.test", "loja-b.test"):
+            tempos = [t for h, t in sessao.pedidos if h == host]
+            self.assertEqual(len(tempos), 3)
+            self.assertTrue(all(b - a >= 0.19 for a, b in zip(tempos, tempos[1:])), tempos)
+
     def test_titulo_escapado_duas_vezes(self):
         html = (b'<div><a href="/produtos/cd-blackmores-night/"><h6>CD - Blackmore&amp;#39;s Night'
                 b' - Shadow Of The Moon - Semi</h6></a><span>R$38,00</span></div>')

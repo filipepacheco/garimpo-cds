@@ -8,7 +8,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import queue
 import sys
+import threading
+import time
 from datetime import date
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -29,27 +32,62 @@ def ler_config(caminho: Optional[str] = None) -> dict:
 
 def coletar(buscar: Callable[[str], bytes], max_paginas: int,
             ao_ler: Optional[Callable[[lojas.Anuncio], None]] = None) -> List[lojas.Anuncio]:
-    """Lê as duas lojas. Cada CD lido passa por ao_ler na hora, para ser guardado."""
+    """Lê as duas lojas ao mesmo tempo, cada uma no seu ritmo.
+    Cada CD lido passa por ao_ler na hora (nesta thread), para ser guardado."""
+    lojas_a_ler = [("Locomotiva", lambda: lojas.listar_locomotiva(buscar, max_paginas)),
+                   ("Sebo Mosaico", lambda: lojas.listar_sebo(buscar, max_paginas))]
+    fila: "queue.Queue" = queue.Queue(maxsize=2000)
+    FIM, INTERROMPIDO = object(), object()
+
+    def ler(nome, gerador):
+        inicio = time.monotonic()
+        try:
+            for a in gerador():
+                fila.put((nome, a))
+        except KeyboardInterrupt:
+            fila.put((nome, INTERROMPIDO))
+        except PermissionError as erro:
+            fila.put((nome, f"o robots.txt da loja não deixa ler {erro}. Pulei a loja."))
+        except Exception as erro:  # uma loja fora do ar não derruba a outra
+            fila.put((nome, f"parei por causa de um erro ({erro}). Usei o que já tinha lido."))
+        fila.put((nome, (FIM, time.monotonic() - inicio)))
+
+    for nome, gerador in lojas_a_ler:
+        lojas.progresso(f"{nome}: abrindo a primeira página...", chave=nome)
+        threading.Thread(target=ler, args=(nome, gerador), daemon=True).start()
+
     anuncios: List[lojas.Anuncio] = []
     vistos = set()   # o mesmo produto pode aparecer em duas listas da loja
-    for nome, gerador in (("Locomotiva", lojas.listar_locomotiva(buscar, max_paginas)),
-                          ("Sebo Mosaico", lojas.listar_sebo(buscar, max_paginas))):
-        antes = len(anuncios)
-        lojas.progresso(f"{nome}: abrindo a primeira página...")
+    por_loja = {nome: 0 for nome, _ in lojas_a_ler}
+    faltam = len(lojas_a_ler)
+    interrompido = False
+    while faltam:
         try:
-            for a in gerador:
-                if (a.loja, a.id) in vistos:
-                    continue
-                vistos.add((a.loja, a.id))
-                anuncios.append(a)
-                if ao_ler:
-                    ao_ler(a)
-        except PermissionError as erro:
-            print(f"  {nome}: o robots.txt da loja não deixa ler {erro}. Pulei a loja.")
-        except Exception as erro:  # uma loja fora do ar não derruba a outra
-            print(f"  {nome}: parei por causa de um erro ({erro}). Usei o que já tinha lido.")
-        lojas.progresso(f"  {nome}: {len(anuncios) - antes} CDs", fim=True)
+            nome, item = fila.get(timeout=0.5)   # o timeout deixa o Ctrl+C funcionar
+        except queue.Empty:
+            continue
+        if isinstance(item, tuple) and item and item[0] is FIM:
+            faltam -= 1
+            lojas.progresso(f"  {nome}: {por_loja[nome]} CDs em {_duracao(item[1])}",
+                            fim=True, chave=nome)
+        elif item is INTERROMPIDO:
+            interrompido = True
+        elif isinstance(item, str):
+            print(f"\n  {nome}: {item}")
+        elif (item.loja, item.id) not in vistos:
+            vistos.add((item.loja, item.id))
+            anuncios.append(item)
+            por_loja[nome] += 1
+            if ao_ler:
+                ao_ler(item)
+    if interrompido:
+        raise KeyboardInterrupt
     return anuncios
+
+
+def _duracao(segundos: float) -> str:
+    minutos, seg = divmod(int(round(segundos)), 60)
+    return f"{minutos} min {seg:02d} s" if minutos else f"{seg} s"
 
 
 def _mudancas(atuais: List[lojas.Anuncio], anteriores: dict, desejos) -> List[dict]:
@@ -93,24 +131,31 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     os.makedirs(pasta_saidas, exist_ok=True)
     buscar = buscar or lojas.Navegador(config.get("intervalo_entre_paginas_segundos", 2.0))
 
-    print("Lendo as lojas (leva alguns minutos, uma página a cada poucos segundos)...")
+    comeco = time.monotonic()
+    print("Lendo as duas lojas ao mesmo tempo (cada uma recebe uma página a cada poucos segundos)...")
     hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
     try:
         rodada = hist.abrir_rodada(["locomotiva", "sebo_mosaico"])
 
+        lidos = {"n": 0}
+
         def guardar(a: lojas.Anuncio) -> None:
-            # Cada CD vai para o histórico assim que é lido
+            # Cada CD vai para o histórico assim que é lido (gravado em disco a cada 100)
             hist.gravar(rodada, a, hoje)
-            hist.salvar()
+            lidos["n"] += 1
+            if lidos["n"] % 100 == 0:
+                hist.salvar()
 
         try:
             anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar)
         except KeyboardInterrupt:
+            hist.salvar()
             n = hist.db.execute("SELECT count(*) FROM precos WHERE rodada = ?",
                                 (rodada,)).fetchone()[0]
             print(f"\nParei. Os {n} CDs lidos até aqui ficaram guardados no histórico. "
                   "A planilha só sai numa rodada completa.")
             raise SystemExit(1)
+        hist.salvar()
         if not anuncios:
             raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
         hist.fechar_rodada(rodada, len(anuncios))
@@ -168,6 +213,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         print(f"Conferindo o estoque de {total} CD{'s' if total != 1 else ''} da Locomotiva "
               "na página de cada um...")
         hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
+        inicio_estoque = time.monotonic()
         try:
             for n, a in enumerate(candidatos[:limite], 1):
                 lojas.progresso(f"Estoque: {n} de {min(len(candidatos), limite)}")
@@ -178,7 +224,8 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
                 except Exception as erro:
                     print(f"  Não consegui conferir {a.url} ({erro})")
             lojas.progresso(f"Estoque: {sum(not a.disponivel for a in candidatos)} "
-                            "estavam esgotados", fim=True)
+                            f"estavam esgotados ({_duracao(time.monotonic() - inicio_estoque)})",
+                            fim=True)
         finally:
             hist.fechar()
         avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
@@ -212,6 +259,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         avaliacoes[(a.loja, a.id)].rotulo.startswith("Barato") for a in d.achados))
     print(f"\n{len(anuncios)} CDs lidos. Da wishlist: {disponiveis} à venda, {baratos} barato(s).")
     print(f"Planilha: {saida}")
+    print(f"Rodada completa em {_duracao(time.monotonic() - comeco)}.")
     return saida
 
 

@@ -9,6 +9,7 @@ import html as html_lib
 import json
 import re
 import sys
+import threading
 import time
 import urllib.robotparser
 from dataclasses import dataclass
@@ -169,13 +170,25 @@ def ler_cartoes(html, base: str, padrao_id: re.Pattern) -> List[dict]:
 
 # -------------------------------------------------------------------- progresso
 
-def progresso(texto: str, fim: bool = False) -> None:
-    """Mostra onde a leitura está. No Terminal reescreve a mesma linha; no log, uma linha a cada 10 páginas."""
-    if sys.stdout.isatty():
-        sys.stdout.write("\r\033[K" + texto + ("\n" if fim else ""))
-        sys.stdout.flush()
-    elif fim or re.search(r"página \d*0,", texto):
-        print(texto, flush=True)
+_TRAVA_DA_TELA = threading.Lock()
+_LINHAS: Dict[str, str] = {}
+
+
+def progresso(texto: str, fim: bool = False, chave: Optional[str] = None) -> None:
+    """Mostra onde a leitura está. No Terminal reescreve a mesma linha; no log, uma linha a cada 10 páginas.
+    Com chave, cada loja tem seu pedaço da linha (as duas lojas são lidas ao mesmo tempo)."""
+    with _TRAVA_DA_TELA:
+        if chave and not fim:
+            _LINHAS[chave] = texto
+            linha = " | ".join(_LINHAS.values())
+        else:
+            _LINHAS.pop(chave, None) if chave else None
+            linha = texto
+        if sys.stdout.isatty():
+            sys.stdout.write("\r\033[K" + linha + ("\n" if fim else ""))
+            sys.stdout.flush()
+        elif fim or re.search(r"página \d*0,", texto):
+            print(texto, flush=True)
 
 
 # ------------------------------------------------------------------------ lojas
@@ -199,7 +212,8 @@ def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
             novos = [c for c in cartoes if c["id"] not in vistos]
             if not novos:
                 break
-            progresso(f"Locomotiva, {lista}: página {pagina}, {len(vistos) + len(novos)} CDs até agora")
+            progresso(f"Locomotiva, {lista}: página {pagina}, {len(vistos) + len(novos)} CDs até agora",
+                      chave="Locomotiva")
             for c in novos:
                 vistos.add(c["id"])
                 info = ler_titulo_locomotiva(c["titulo"])
@@ -255,7 +269,8 @@ def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterato
         novos = [c for c in cartoes if c["id"] not in vistos]
         if not novos:
             break
-        progresso(f"Sebo Mosaico: página {pagina}, {len(vistos) + len(novos)} CDs até agora")
+        progresso(f"Sebo Mosaico: página {pagina}, {len(vistos) + len(novos)} CDs até agora",
+                  chave="Sebo Mosaico")
         for c in novos:
             vistos.add(c["id"])
             info = ler_titulo_sebo(c["titulo"], c["url"])
@@ -282,24 +297,38 @@ def esgotado_na_pagina(buscar: Callable[[str], bytes], url: str) -> bool:
 # --------------------------------------------------------------------- internet
 
 class Navegador:
-    """Busca páginas com calma e respeitando o robots.txt de cada loja."""
+    """Busca páginas com calma e respeitando o robots.txt de cada loja.
+
+    Pode ser usado por várias threads: cada loja tem sua sessão e sua vez, então
+    as duas lojas são lidas ao mesmo tempo, mas cada uma recebe no máximo uma
+    página a cada `intervalo` segundos."""
 
     def __init__(self, intervalo: float = 2.0, sessao=None):
         import requests  # só precisa na rodada de verdade
 
+        self._requests = requests
         self.intervalo = intervalo
-        self.sessao = sessao or requests.Session()
-        self.sessao.headers["User-Agent"] = AGENTE
+        self._sessao_fixa = sessao
+        self._sessoes: Dict[str, object] = {}
+        self._travas: Dict[str, threading.Lock] = {}
+        self._trava_geral = threading.Lock()
         self._robots: Dict[str, urllib.robotparser.RobotFileParser] = {}
-        self._ultima = 0.0
+        self._ultima: Dict[str, float] = {}
 
-    def _permitido(self, url: str) -> bool:
-        partes = urlsplit(url)
-        raiz = f"{partes.scheme}://{partes.netloc}"
+    def _da_loja(self, raiz: str):
+        with self._trava_geral:
+            if raiz not in self._travas:
+                self._travas[raiz] = threading.Lock()
+                sessao = self._sessao_fixa or self._requests.Session()
+                sessao.headers["User-Agent"] = AGENTE
+                self._sessoes[raiz] = sessao
+            return self._travas[raiz], self._sessoes[raiz]
+
+    def _permitido(self, raiz: str, sessao, url: str) -> bool:
         if raiz not in self._robots:
             rp = urllib.robotparser.RobotFileParser()
             try:
-                resp = self.sessao.get(raiz + "/robots.txt", timeout=30)
+                resp = sessao.get(raiz + "/robots.txt", timeout=30)
                 rp.parse(resp.text.splitlines() if resp.ok else [])
             except Exception:
                 rp.parse([])
@@ -307,16 +336,23 @@ class Navegador:
         return self._robots[raiz].can_fetch(AGENTE, url)
 
     def __call__(self, url: str) -> bytes:
-        if not self._permitido(url):
+        partes = urlsplit(url)
+        raiz = f"{partes.scheme}://{partes.netloc}"
+        trava, sessao = self._da_loja(raiz)
+        with trava:   # uma página por vez em cada loja
+            return self._buscar(raiz, sessao, url)
+
+    def _buscar(self, raiz: str, sessao, url: str) -> bytes:
+        if not self._permitido(raiz, sessao, url):
             raise PermissionError(f"O robots.txt da loja não libera {url}")
-        espera = self.intervalo - (time.monotonic() - self._ultima)
+        espera = self.intervalo - (time.monotonic() - self._ultima.get(raiz, 0.0))
         if espera > 0:
             time.sleep(espera)
         ultimo_erro = None
         for tentativa in range(3):
             try:
-                resp = self.sessao.get(url, timeout=45)
-                self._ultima = time.monotonic()
+                resp = sessao.get(url, timeout=45)
+                self._ultima[raiz] = time.monotonic()
                 if resp.status_code == 404:
                     return b""
                 resp.raise_for_status()
