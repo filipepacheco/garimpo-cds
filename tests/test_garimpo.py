@@ -853,6 +853,9 @@ class TestLastfm(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             lastfm.scrobbles_pelas_paginas("x", lambda url: b"<html></html>", self.pasta)
         self.assertTrue(os.path.exists(os.path.join(self.pasta, "lastfm-pagina-1.html")))
+        with self.assertRaisesRegex(RuntimeError, "anti-robô"):
+            lastfm.scrobbles_pelas_paginas(
+                "x", lambda url: b"<html><title>Client Challenge</title></html>", self.pasta)
 
     def test_erro_da_api(self):
         from garimpo import lastfm

@@ -117,6 +117,10 @@ def scrobbles_pelas_paginas(usuario: str, buscar: Optional[Callable[[str], bytes
         html = buscar(PAGINA.format(usuario=usuario, pagina=pagina))
         daqui, total = ler_pagina_da_biblioteca(html)
         if not daqui:
+            texto = html.decode("utf-8", "replace") if isinstance(html, bytes) else (html or "")
+            if "Client Challenge" in texto or "_fs-ch-" in texto:
+                raise RuntimeError("o Last.fm respondeu com uma verificação anti-robô em vez da "
+                                   "biblioteca. Use a chave de API (veja o README)")
             if pagina == 1:
                 if pasta_debug:
                     os.makedirs(pasta_debug, exist_ok=True)

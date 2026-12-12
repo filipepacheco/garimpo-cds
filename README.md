@@ -81,7 +81,7 @@ O scraper soma os artistas da sua música aos da wishlist e da coleção. Os ach
 
 O Last.fm guarda tudo o que você ouviu desde que ligou o scrobble, em qualquer app, então é a fonte da coluna "Vezes que você ouviu o artista". O usuário fica em `lastfm.usuario` no config.json (`x_lipe_x`).
 
-O scraper lê as páginas públicas da sua biblioteca (`last.fm/user/x_lipe_x/library/artists`), uma a cada 2 segundos, sem cookie e sem login, e só se o robots.txt do Last.fm deixar. Se der erro, ou se ler 0 artistas (ele salva a página em `musica/lastfm-pagina-1.html`), dá para usar a API oficial: crie uma chave grátis em https://www.last.fm/api/account/create e salve em `musica/lastfm_api_key.txt` (ou na variável `LASTFM_API_KEY`). Com a chave, ele usa a API.
+O scraper lê as páginas públicas da sua biblioteca (`last.fm/user/x_lipe_x/library/artists`), uma a cada 2 segundos, sem cookie e sem login, e só se o robots.txt do Last.fm deixar. Em 12/12/2026 o Last.fm respondeu a essa leitura com uma verificação anti-robô, então o caminho que funciona é a API oficial: crie uma chave grátis em https://www.last.fm/api/account/create e salve em `musica/lastfm_api_key.txt` (ou na variável `LASTFM_API_KEY`). Com a chave, ele usa a API.
 
 Os números ficam guardados em `musica/lastfm-artistas.json` e são lidos de novo a cada 7 dias (`lastfm.atualizar_a_cada_dias`). Sem chave ou sem internet, o scraper usa o último arquivo guardado, ou o Apple Music.
 
