@@ -79,10 +79,9 @@ O scraper soma os artistas da sua música aos da wishlist e da coleção. Os ach
 
 ### Last.fm
 
-O Last.fm guarda tudo o que você ouviu desde que ligou o scrobble, em qualquer app, então é a fonte da coluna "Vezes que você ouviu o artista". O usuário fica em `lastfm.usuario` no config.json (`x_lipe_x`). Para ler, o scraper precisa de uma chave de API do Last.fm, que é grátis:
+O Last.fm guarda tudo o que você ouviu desde que ligou o scrobble, em qualquer app, então é a fonte da coluna "Vezes que você ouviu o artista". O usuário fica em `lastfm.usuario` no config.json (`x_lipe_x`).
 
-1. Entre no Last.fm e crie uma conta de API em https://www.last.fm/api/account/create (nome do app: garimpo-cds; o resto pode ficar vazio).
-2. Copie a "API key" (não precisa do "Shared secret") e salve num arquivo: `echo SUA_CHAVE > ~/garimpo-cds/musica/lastfm_api_key.txt`. Ou deixe na variável `LASTFM_API_KEY`.
+O scraper lê as páginas públicas da sua biblioteca (`last.fm/user/x_lipe_x/library/artists`), uma a cada 2 segundos, sem cookie e sem login, e só se o robots.txt do Last.fm deixar. Se der erro, ou se ler 0 artistas (ele salva a página em `musica/lastfm-pagina-1.html`), dá para usar a API oficial: crie uma chave grátis em https://www.last.fm/api/account/create e salve em `musica/lastfm_api_key.txt` (ou na variável `LASTFM_API_KEY`). Com a chave, ele usa a API.
 
 Os números ficam guardados em `musica/lastfm-artistas.json` e são lidos de novo a cada 7 dias (`lastfm.atualizar_a_cada_dias`). Sem chave ou sem internet, o scraper usa o último arquivo guardado, ou o Apple Music.
 

@@ -810,13 +810,49 @@ class TestLastfm(unittest.TestCase):
         self.assertEqual(pedidos2, [])
         self.assertEqual(vezes2, vezes)
 
-    def test_sem_chave_usa_o_apple_music(self):
+    def test_sem_last_fm_usa_o_apple_music(self):
+        from garimpo import lastfm
         pasta = os.path.join(self.pasta, "musica")
         os.makedirs(pasta)
         with mock.patch.dict(os.environ, {"LASTFM_API_KEY": ""}), mock.patch("builtins.print"), \
+                mock.patch.object(lastfm, "scrobbles_pelas_paginas",
+                                  side_effect=OSError("sem internet")), \
                 mock.patch.object(cli.musica, "vezes_tocadas", return_value={"nirvana": 1}):
             vezes = cli._vezes_que_ouviu({"lastfm": {"usuario": "x_lipe_x"}}, pasta)
         self.assertEqual(vezes, {"nirvana": 1})
+
+    def test_paginas_publicas_sem_chave(self):
+        from garimpo import lastfm
+
+        def pagina(linhas, ultima):
+            corpo = "".join(
+                f'<tr class="chartlist-row"><td class="chartlist-name"><a href="/music/x">{n}</a></td>'
+                f'<td class="chartlist-bar"><span class="chartlist-count-bar">'
+                f'<span class="chartlist-count-bar-value">{c}<span class="stat-name"> scrobbles</span>'
+                f'</span></span></td></tr>' for n, c in linhas)
+            paginas = "".join(f'<li class="pagination-page"><a href="?page={i}">{i}</a></li>'
+                              for i in range(1, ultima + 1))
+            return f'<table class="chartlist"><tbody>{corpo}</tbody></table>' \
+                   f'<ul class="pagination-list">{paginas}</ul>'.encode()
+        paginas = {1: pagina([("Franz Ferdinand", "1,843"), ("Beyoncé", "120")], 2),
+                   2: pagina([("Nirvana", "5")], 2)}
+        pedidos = []
+
+        def buscar(url):
+            pedidos.append(url)
+            return paginas[int(url.rsplit("=", 1)[1])]
+        with mock.patch.dict(os.environ, {"LASTFM_API_KEY": ""}), mock.patch("builtins.print"):
+            vezes = lastfm.vezes_por_artista(self.pasta, "x_lipe_x", "2026-12-12",
+                                             buscar_pagina=buscar)
+        self.assertEqual(vezes[normalizar("Franz Ferdinand")], 1843)
+        self.assertEqual(vezes["nirvana"], 5)
+        self.assertEqual(pedidos, ["https://www.last.fm/user/x_lipe_x/library/artists?page=1",
+                                   "https://www.last.fm/user/x_lipe_x/library/artists?page=2"])
+
+        # Uma página sem artistas (o site mudou): guarda o HTML para conferir
+        with self.assertRaises(RuntimeError):
+            lastfm.scrobbles_pelas_paginas("x", lambda url: b"<html></html>", self.pasta)
+        self.assertTrue(os.path.exists(os.path.join(self.pasta, "lastfm-pagina-1.html")))
 
     def test_erro_da_api(self):
         from garimpo import lastfm
