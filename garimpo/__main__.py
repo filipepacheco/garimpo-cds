@@ -33,7 +33,8 @@ def ler_config(caminho: Optional[str] = None) -> dict:
 
 def coletar(buscar: Callable[[str], bytes], max_paginas: int,
             ao_ler: Optional[Callable[[lojas.Anuncio], None]] = None,
-            parar_nos_esgotados: bool = False) -> List[lojas.Anuncio]:
+            parar_nos_esgotados: bool = False,
+            so: Optional[str] = None) -> List[lojas.Anuncio]:
     """Lê as duas lojas ao mesmo tempo, cada uma no seu ritmo.
     Cada CD lido passa por ao_ler na hora (nesta thread), para ser guardado."""
     def canal(nome):
@@ -49,6 +50,8 @@ def coletar(buscar: Callable[[str], bytes], max_paginas: int,
                                          parar_nos_esgotados=parar_nos_esgotados)),
         ("Sebo Mosaico", lambda: lojas.listar_sebo(buscar, max_paginas)),
     ]
+    if so:   # "sebo" ou "locomotiva": lê só essa loja
+        lojas_a_ler = [(n, g) for n, g in lojas_a_ler if so in n.lower()]
     fila: "queue.Queue" = queue.Queue(maxsize=2000)
     FIM, INTERROMPIDO = object(), object()
 
@@ -160,13 +163,21 @@ def _ler_esgotados_hoje(pasta_dados: str, hoje: str, a_cada_dias: int, completa:
         return True
 
 
-def _guardar_estado(pasta_dados: str, chave: str, valor: str) -> None:
-    caminho = os.path.join(pasta_dados, "estado.json")
+def _estado(pasta_dados: str) -> dict:
     try:
-        with open(caminho, encoding="utf-8") as f:
-            estado = json.load(f)
+        with open(os.path.join(pasta_dados, "estado.json"), encoding="utf-8") as f:
+            return json.load(f)
     except (OSError, ValueError):
-        estado = {}
+        return {}
+
+
+def _data_br(iso: str) -> str:
+    return "/".join(reversed(iso.split("-")))
+
+
+def _guardar_estado(pasta_dados: str, chave: str, valor) -> None:
+    caminho = os.path.join(pasta_dados, "estado.json")
+    estado = _estado(pasta_dados)
     estado[chave] = valor
     with open(caminho, "w", encoding="utf-8") as f:
         json.dump(estado, f, indent=2)
@@ -174,7 +185,8 @@ def _guardar_estado(pasta_dados: str, chave: str, valor: str) -> None:
 
 def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
           hoje: Optional[str] = None, pasta_dados: Optional[str] = None,
-          pasta_saidas: Optional[str] = None, completa: bool = False) -> str:
+          pasta_saidas: Optional[str] = None, completa: bool = False,
+          so: Optional[str] = None) -> str:
     hoje = hoje or date.today().isoformat()
     pasta_dados = pasta_dados or _caminho("dados")
     pasta_saidas = pasta_saidas or _caminho("saidas")
@@ -183,20 +195,26 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     buscar = buscar or lojas.Navegador(config.get("intervalo_entre_paginas_segundos", 2.0))
 
     comeco = time.monotonic()
-    ler_esgotados = _ler_esgotados_hoje(pasta_dados, hoje,
+    codigos = {"locomotiva": ["locomotiva"], "sebo": ["sebo_mosaico"]}
+    lojas_da_rodada = codigos[so] if so else ["locomotiva", "sebo_mosaico"]
+    sufixo = f"-so-{so}" if so else ""
+    ler_esgotados = "locomotiva" in lojas_da_rodada and _ler_esgotados_hoje(pasta_dados, hoje,
                                         int(config.get("esgotados_da_locomotiva_a_cada_dias", 28)),
                                         completa)
     if ler_esgotados:
         print("Rodada do mês: lê também os esgotados da Locomotiva, para referência de preço.")
-    print("Lendo as duas lojas ao mesmo tempo (cada uma recebe uma página a cada poucos segundos)...")
+    if so:
+        print(f"Lendo só {avaliacao.NOMES_LOJAS.get(lojas_da_rodada[0], so)}...")
+    else:
+        print("Lendo as duas lojas ao mesmo tempo (cada uma recebe uma página a cada poucos segundos)...")
     hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
     try:
-        rodada = hist.abrir_rodada(["locomotiva", "sebo_mosaico"])
+        rodada = hist.abrir_rodada(lojas_da_rodada)
 
         lidos = {"n": 0}
         # Uma lista simples que cresce durante a rodada: dá para abrir no Excel ou no
         # Numbers enquanto lê. A planilha .xlsx completa só sai no fim.
-        caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}-lendo.csv")
+        caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}-lendo.csv")
         parcial = open(caminho_parcial, "w", newline="", encoding="utf-8-sig")
         # ";" porque o preço usa vírgula: é o separador que o Excel em português espera
         escritor = csv.writer(parcial, delimiter=";")
@@ -217,7 +235,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 
         try:
             anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar,
-                               parar_nos_esgotados=not ler_esgotados)
+                               parar_nos_esgotados=not ler_esgotados, so=so)
         except KeyboardInterrupt:
             hist.salvar()
             n = hist.db.execute("SELECT count(*) FROM precos WHERE rodada = ?",
@@ -233,11 +251,34 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         hist.fechar_rodada(rodada, len(anuncios))
         if ler_esgotados:
             _guardar_estado(pasta_dados, "esgotados_da_locomotiva", hoje)
-        anterior = hist.precos_da_rodada(hist.rodada_anterior(rodada))
+            _guardar_estado(pasta_dados, "esgotados_da_locomotiva_rodada", rodada)
+        # O que esta rodada não leu (a outra loja, ou os esgotados da Locomotiva fora da
+        # rodada do mês) entra com o último preço guardado, para a planilha sair completa.
+        vistos = {(a.loja, a.id) for a in anuncios}
+        antigos_da_planilha: List[lojas.Anuncio] = []
+        for loja in ("locomotiva", "sebo_mosaico"):
+            leu = loja in lojas_da_rodada
+            if leu and (loja != "locomotiva" or ler_esgotados):
+                continue
+            desde = _estado(pasta_dados).get("esgotados_da_locomotiva_rodada") \
+                if loja == "locomotiva" else None
+            antigos_da_planilha += hist.nao_lidos(rodada, loja, desde, vistos, leu)
+        if antigos_da_planilha:
+            datas = sorted({a.lido_em for a in antigos_da_planilha})
+            print(f"  Mais {len(antigos_da_planilha)} CDs não lidos agora entram na planilha "
+                  f"com o último preço guardado ({_data_br(datas[0])}"
+                  + (f" a {_data_br(datas[-1])}" if len(datas) > 1 else "") + ").")
+        anterior = hist.precos_anteriores(rodada, lojas_da_rodada)
         resumo = hist.resumo_por_anuncio()
         antigos = hist.anuncios_antigos_por_chave(rodada)
     finally:
         hist.fechar()
+    lidos_agora = anuncios
+    if antigos_da_planilha:
+        trazidos = {(a.loja, a.id) for a in antigos_da_planilha}
+        antigos = {k: [r for r in rs if (r["loja"], r["id"]) not in trazidos]
+                   for k, rs in antigos.items()}
+        anuncios = anuncios + antigos_da_planilha
 
     avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
 
@@ -274,11 +315,13 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
               "estão à venda.")
 
     # Confere na página do produto os CDs da Locomotiva que podem ir para a compra do mês
-    candidatos = _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos)
+    # Só os lidos agora: os que vieram de uma rodada anterior ficam como estavam
+    candidatos = [a for a in _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos)
+                  if a.lido_em is None]
     ja = {(a.loja, a.id) for a in candidatos}
     for _, _, _, achados in albuns_achados:
         for a in achados:
-            if a.loja == "locomotiva" and (a.loja, a.id) not in ja:
+            if a.loja == "locomotiva" and a.lido_em is None and (a.loja, a.id) not in ja:
                 ja.add((a.loja, a.id))
                 candidatos.append(a)
     limite = int(config.get("max_paginas_de_produto", 30))
@@ -308,7 +351,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
         avaliacao.casar_wishlist(desejos, anuncios)
         albuns_achados = achar_albuns()
-    mudancas = _mudancas(anuncios, anterior, desejos, sem_esgotados_da_locomotiva=not ler_esgotados)
+    mudancas = _mudancas(lidos_agora, anterior, desejos, sem_esgotados_da_locomotiva=not ler_esgotados)
 
     discogs_precos: Dict[int, Tuple[Optional[float], Optional[str]]] = {}
     cfg_discogs = config.get("discogs", {})
@@ -327,14 +370,14 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
                         print(f"  Discogs: parei ({erro}).")
                         break
 
-    saida = os.path.join(pasta_saidas, f"cds-{hoje}.xlsx")
+    saida = os.path.join(pasta_saidas, f"cds-{hoje}{sufixo}.xlsx")
     planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
                     mudancas, config, discogs_precos, ouvidos, albuns_achados)
 
     disponiveis = sum(1 for d in desejos if d.achados)
     baratos = sum(1 for d in desejos if any(
         avaliacoes[(a.loja, a.id)].rotulo.startswith("Barato") for a in d.achados))
-    print(f"\n{len(anuncios)} CDs lidos. Da wishlist: {disponiveis} à venda, {baratos} barato(s).")
+    print(f"\n{len(lidos_agora)} CDs lidos, {len(anuncios)} na planilha. Da wishlist: {disponiveis} à venda, {baratos} barato(s).")
     print(f"Planilha: {saida}")
     print(f"Rodada completa em {_duracao(time.monotonic() - comeco)}.")
     return saida
@@ -412,11 +455,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--config", help="outro config.json")
     p.add_argument("--completa", action="store_true",
                    help="lê também os esgotados da Locomotiva, mesmo antes de fazer um mês")
+    p.add_argument("--so", choices=["sebo", "locomotiva"],
+                   help="lê só uma das lojas (a planilha sai com -so-sebo ou -so-locomotiva no nome)")
     args = p.parse_args(argv)
     config = ler_config(args.config)
     if args.comando == "teste":
         return 1 if teste(intervalo=float(config.get("intervalo_entre_paginas_segundos", 2.0))) else 0
-    rodar(config, completa=args.completa)
+    rodar(config, completa=args.completa, so=args.so)
     return 0
 
 

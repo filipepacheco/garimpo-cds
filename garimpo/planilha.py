@@ -101,6 +101,18 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
     if orcamento:
         linha_nota += f" Orçamento do mês: R$ {orcamento:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     ws["A2"] = linha_nota
+    trazidos = sorted({(a.loja, a.lido_em) for a in anuncios if a.lido_em})
+    if trazidos:
+        por_loja: Dict[str, List[str]] = {}
+        for loja, quando in trazidos:
+            por_loja.setdefault(loja, []).append(quando)
+        partes = []
+        for loja, datas in por_loja.items():
+            de = "/".join(reversed(datas[0].split("-")))
+            ate = "/".join(reversed(datas[-1].split("-")))
+            partes.append(f"{NOMES_LOJAS.get(loja, loja)} de {de}" + (f" a {ate}" if ate != de else ""))
+        ws["A3"] = ("Esta rodada não leu tudo. Os outros CDs entram com o último preço guardado: "
+                    + "; ".join(partes) + " (coluna Preço lido em, nas abas das lojas).")
     ws["A4"] = "Da sua wishlist"
     ws["A4"].font = NEGRITO
 
@@ -272,6 +284,7 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
             ("Preço antes da promoção", 12, "reais"), ("Avaliação", 18, "avaliacao"),
             ("Por quê", 48, None), ("Menor preço visto", 11, "reais"),
             ("Na loja desde", 12, None), ("Na wishlist", 10, None), ("Link", 12, "link"),
+            ("Preço lido em", 12, None),
         ])
         for a in itens:
             av = avaliacoes[(a.loja, a.id)]
@@ -282,6 +295,7 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
                 a.preco, a.preco_antigo, rotulo, av.base, av.menor_visto,
                 "/".join(reversed((av.primeira_vez or data).split("-"))),
                 "Sim" if (a.loja, a.id) in na_wishlist else "", "Abrir",
+                "/".join(reversed((a.lido_em or data).split("-"))),
             ], rotulo=rotulo, link=a.url)
         aba.fechar()
 

@@ -34,6 +34,7 @@ class Anuncio:
     preco_antigo: Optional[float]
     disponivel: bool
     info: Titulo
+    lido_em: Optional[str] = None   # preenchido quando vem de uma rodada anterior
 
 
 # --------------------------------------------------------------- leitura de preço
