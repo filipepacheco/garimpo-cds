@@ -7,9 +7,11 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .avaliacao import (NOMES_LOJAS, Avaliacao, Desejo, classe_estado, mesmo_artista,
+from .avaliacao import (NOMES_LOJAS, Avaliacao, Desejo, classe_estado, filtro_de_artistas,
+                        mesmo_artista,
                         na_colecao)
 from .lojas import Anuncio
+from .titulo import normalizar
 
 REAIS = '"R$" #,##0.00'
 ORDEM_ROTULO = {"Barato": 0, "Barato para a loja": 1, "Na média": 2,
@@ -79,7 +81,7 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
            avaliacoes: Dict[Tuple[str, str], Avaliacao], desejos: List[Desejo],
            colecao: List[Tuple[str, str]], curtidos: List[str], mudancas: List[dict],
            config: dict, discogs: Optional[Dict[int, Tuple[Optional[float], Optional[str]]]] = None,
-           ) -> None:
+           ouvidos: Optional[Dict[str, int]] = None) -> None:
     fretes = config.get("frete_estimado", {})
     orcamento = float(config.get("orcamento_mensal") or 0)
     max_achados = int(config.get("max_achados", 50))
@@ -144,8 +146,10 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
     linha = aba.linha + 2
     ws.cell(row=linha, column=1, value="Achados baratos de artistas que você curte").font = NEGRITO
     ws.cell(row=linha + 1, column=1,
-            value="Artistas da sua wishlist ou da sua coleção, CDs que não estão em nenhuma das duas.")
+            value="Artistas da sua wishlist, da sua coleção ou que você mais ouve, CDs que você ainda não tem.")
     achados = []
+    ouvidos = ouvidos or {}
+    curte = filtro_de_artistas(curtidos)
     ids_wishlist = {(a.loja, a.id) for d in desejos for a in d.achados}
     for a in anuncios:
         av = avaliacoes[(a.loja, a.id)]
@@ -153,20 +157,26 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
             continue
         if (a.loja, a.id) in ids_wishlist or na_colecao(colecao, a):
             continue
-        if any(mesmo_artista(n, a.info.artista) for n in curtidos):
+        if curte(a.info.artista):
             achados.append(a)
-    achados.sort(key=lambda a: _ordem(a, avaliacoes[(a.loja, a.id)], 0))
+
+    def vezes(a: Anuncio) -> int:
+        return ouvidos.get(normalizar(a.info.artista), 0)
+    # Os artistas que você mais ouve vêm primeiro, depois o mais barato
+    achados.sort(key=lambda a: (-vezes(a),) + _ordem(a, avaliacoes[(a.loja, a.id)], 0))
     colunas_achado = [
         ("Artista", 24, None), ("Álbum", 32, None), ("Loja", 14, None), ("Estado", 9, None),
         ("Importado", 10, None), ("Preço", 11, "reais"), ("Avaliação", 18, "avaliacao"),
-        ("Abaixo da referência", 11, "pct"), ("Por quê", 48, None), ("Link", 12, "link"),
+        ("Abaixo da referência", 11, "pct"), ("Por quê", 48, None),
+        ("Vezes que você ouviu", 11, None), ("Link", 12, "link"),
     ]
     aba2 = _Aba(ws, colunas_achado, linha_inicial=linha + 2)
     for a in achados[:max_achados]:
         av = avaliacoes[(a.loja, a.id)]
         aba2.escrever([a.info.artista, a.info.album, NOMES_LOJAS[a.loja], _estado(a),
                        _sim(a.info.importado), a.preco, av.rotulo,
-                       av.desconto if av.desconto > 0 else None, av.base, "Abrir"],
+                       av.desconto if av.desconto > 0 else None, av.base,
+                       vezes(a) or None, "Abrir"],
                       rotulo=av.rotulo, link=a.url)
     if not achados:
         aba2.escrever(["Nenhum achado barato desses artistas nesta rodada."])

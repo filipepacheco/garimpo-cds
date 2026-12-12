@@ -12,7 +12,7 @@ import sys
 from datetime import date
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import avaliacao, lojas, planilha
+from . import musica, avaliacao, lojas, planilha
 from .historico import Historico
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -129,6 +129,20 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
     avaliacao.casar_wishlist(desejos, anuncios)
     curtidos = avaliacao.artistas_que_voce_curte(desejos, colecao)
 
+    # Artistas que você mais ouve no Apple Music e no Spotify (pasta musica/)
+    cfg_musica = config.get("musica", {})
+    ouvidos, nomes_ouvidos, avisos = musica.artistas_ouvidos(
+        _caminho(cfg_musica.get("pasta", "musica")))
+    for aviso in avisos:
+        print(f"  Música: {aviso}")
+    if ouvidos:
+        mais_ouvidos = musica.principais(ouvidos, nomes_ouvidos,
+                                         int(cfg_musica.get("minimo_de_vezes", 10)),
+                                         int(cfg_musica.get("max_artistas", 300)))
+        print(f"  Música: {len(ouvidos)} artistas nas suas exportações, "
+              f"{len(mais_ouvidos)} entram como artistas que você curte.")
+        curtidos = sorted(set(curtidos) | set(mais_ouvidos))
+
     # Confere na página do produto os CDs da Locomotiva que podem ir para a compra do mês
     candidatos = _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos)
     limite = int(config.get("max_paginas_de_produto", 200))
@@ -173,7 +187,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 
     saida = os.path.join(pasta_saidas, f"cds-{hoje}.xlsx")
     planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
-                    mudancas, config, discogs_precos)
+                    mudancas, config, discogs_precos, ouvidos)
 
     disponiveis = sum(1 for d in desejos if d.achados)
     baratos = sum(1 for d in desejos if any(
@@ -186,6 +200,7 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
 def _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos):
     """CDs da Locomotiva que a planilha mostraria na compra do mês."""
     vistos, lista = set(), []
+    curte = avaliacao.filtro_de_artistas(curtidos)
     for d in desejos:
         for a in d.achados:
             if a.loja == "locomotiva" and (a.loja, a.id) not in vistos:
@@ -198,7 +213,7 @@ def _candidatos_a_conferir(anuncios, avaliacoes, desejos, colecao, curtidos):
             continue
         if avaliacao.na_colecao(colecao, a):
             continue
-        if any(avaliacao.mesmo_artista(n, a.info.artista) for n in curtidos):
+        if curte(a.info.artista):
             vistos.add((a.loja, a.id))
             lista.append(a)
     return lista

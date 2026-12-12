@@ -16,5 +16,11 @@
     "percentil_barato_loja": 0.25,
     "percentil_caro_loja": 0.75
   },
-  "max_achados": 50
+  "max_achados": 50,
+  "max_paginas_de_produto": 200,
+  "musica": {
+    "pasta": "musica",
+    "minimo_de_vezes": 10,
+    "max_artistas": 300
+  }
 }

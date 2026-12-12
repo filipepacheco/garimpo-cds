@@ -1,0 +1,4 @@
+Coloque aqui as exportações da sua música. Esta pasta não vai para o GitHub.
+
+Apple Music: no app Música do Mac, Arquivo > Biblioteca > Exportar Biblioteca. Salve o .xml aqui.
+Spotify: na página de privacidade da sua conta, peça "Baixar seus dados". O Spotify manda um zip por email em alguns dias. Descompacte aqui dentro.

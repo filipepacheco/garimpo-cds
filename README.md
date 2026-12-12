@@ -64,6 +64,15 @@ Dá para editar os dois no Numbers ou no Excel, desde que salve como CSV.
 - `limites`: os 15% e os 25% de cima.
 - `discogs`: desligado. Para ligar, gere um token pessoal nas configurações de desenvolvedor da sua conta do Discogs, deixe `"ativo": true` e rode com `DISCOGS_TOKEN=seu_token .venv/bin/python -m garimpo rodar`. Aí a "Compra do mês" mostra o menor preço do Discogs em reais. Esse preço não inclui frete de fora nem imposto de importação, e não fica guardado.
 
+## Artistas que você mais ouve (Apple Music e Spotify)
+
+O scraper soma os artistas da sua música aos da wishlist e da coleção. Os achados baratos desses artistas aparecem na compra do mês, com os que você mais ouve primeiro e uma coluna "Vezes que você ouviu". Coloque as exportações na pasta `musica/`, que não vai para o GitHub:
+
+- **Apple Music:** no app Música do Mac, Arquivo > Biblioteca > Exportar Biblioteca, e salve o `.xml` em `~/garimpo-cds/musica/`. Repita de vez em quando para atualizar.
+- **Spotify:** na página de privacidade da sua conta no site do Spotify, peça para baixar seus dados. O Spotify manda um zip por email em alguns dias. Descompacte dentro de `~/garimpo-cds/musica/`.
+
+Entram os artistas com pelo menos 10 pontos, até 300 (`musica` no config.json). No Apple Music, cada música na biblioteca vale 1 ponto e cada vez que tocou vale mais 1. No Spotify, cada vez que tocou por 30 segundos ou mais vale 1, e um álbum ou artista salvo vale 3.
+
 ## Atualizar
 
 ```bash

@@ -222,6 +222,53 @@ class TestRodada(unittest.TestCase):
         self.assertEqual(db.execute("SELECT disponivel FROM precos WHERE id LIKE 'bb22c3%'"
                                     " OR id = 'bb22c3'").fetchone()[0], 0)
 
+    def _exportacoes_de_musica(self):
+        import json as _json
+        import plistlib
+        pasta = os.path.join(self.pasta, "musica")
+        os.makedirs(os.path.join(pasta, "Spotify Account Data"))
+        faixas = {str(i): {"Artist": "Bloc Party", "Play Count": 3} for i in range(4)}
+        faixas["9"] = {"Artist": "Podcast X", "Podcast": True, "Play Count": 99}
+        with open(os.path.join(pasta, "Biblioteca.xml"), "wb") as f:
+            plistlib.dump({"Tracks": faixas}, f)
+        historico = [{"artistName": "Bloc Party", "msPlayed": 200000}] * 5 + \
+                    [{"artistName": "Bloc Party", "msPlayed": 1000},
+                     {"artistName": "Nirvana", "msPlayed": 200000}]
+        with open(os.path.join(pasta, "Spotify Account Data", "StreamingHistory_music_0.json"),
+                  "w", encoding="utf-8") as f:
+            _json.dump(historico, f)
+        with open(os.path.join(pasta, "Spotify Account Data", "YourLibrary.json"),
+                  "w", encoding="utf-8") as f:
+            _json.dump({"tracks": [{"artist": "Nirvana", "track": "Lithium"}],
+                        "albums": [], "artists": []}, f)
+        return pasta
+
+    def test_le_apple_music_e_spotify(self):
+        from garimpo import musica
+        pontos, nomes, avisos = musica.artistas_ouvidos(self._exportacoes_de_musica())
+        self.assertEqual(avisos, [])
+        self.assertEqual(pontos["bloc party"], 4 * (1 + 3) + 5)  # biblioteca + plays de 30s ou mais
+        self.assertEqual(pontos["nirvana"], 2)
+        self.assertNotIn(normalizar("Podcast X"), pontos)
+        self.assertEqual(musica.principais(pontos, nomes, 10, 300), ["Bloc Party"])
+
+    def test_artistas_ouvidos_entram_nos_achados(self):
+        self._exportacoes_de_musica()
+        loco = fixture("locomotiva_p1.html")
+        sebo = fixture("sebo_p1.html")
+        with mock.patch.object(cli, "_caminho", self.caminho):
+            cli.rodar(self.config, buscador({"cds-usados-ct-434a0?pageNum=1&": loco,
+                                             "cds/?sort_by": sebo}), "2026-12-13",
+                      self.pasta, self.pasta)
+            loco2 = loco.replace(b"R$ 30,00", b"R$ 15,00")  # Bloc Party baixou bem
+            saida = cli.rodar(self.config, buscador({"cds-usados-ct-434a0?pageNum=1&": loco2,
+                                                     "cds/?sort_by": sebo}), "2026-12-20",
+                              self.pasta, self.pasta)
+        linhas = list(load_workbook(saida)["Compra do mês"].iter_rows(values_only=True))
+        bloc = [r for r in linhas if r[0] == "BLOC PARTY" or r[0] == "Bloc Party"]
+        self.assertTrue(bloc, linhas)
+        self.assertEqual(bloc[0][9], 21)
+
     def test_guarda_conforme_le(self):
         import sqlite3
         loco = fixture("locomotiva_p1.html")

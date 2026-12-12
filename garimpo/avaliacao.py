@@ -238,6 +238,19 @@ def na_colecao(colecao: List[Tuple[str, str]], anuncio: Anuncio) -> bool:
     return any(mesmo_cd(art, alb, anuncio) for art, alb in colecao)
 
 
+def filtro_de_artistas(nomes: List[str]):
+    """Diz se um artista está na lista, com memória (os mesmos nomes se repetem muito)."""
+    exatos = {normalizar(n) for n in nomes}
+    memoria: Dict[str, bool] = {}
+
+    def curte(artista: str) -> bool:
+        k = normalizar(artista)
+        if k not in memoria:
+            memoria[k] = bool(k) and (k in exatos or any(mesmo_artista(n, artista) for n in nomes))
+        return memoria[k]
+    return curte
+
+
 def artistas_que_voce_curte(desejos: List[Desejo], colecao: List[Tuple[str, str]]) -> List[str]:
     nomes = [d.artista for d in desejos if d.artista] + [art for art, _ in colecao if art]
     return sorted({n for n in nomes if normalizar(n)})
