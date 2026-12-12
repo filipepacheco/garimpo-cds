@@ -1,0 +1,248 @@
+"""Busca as listas de CDs das duas lojas e lê os anúncios de cada página.
+
+Cada loja tem uma função `listar(buscar)` que recebe uma função `buscar(url) -> html`.
+Assim os testes passam páginas salvas, e a rodada de verdade passa a internet.
+"""
+from __future__ import annotations
+
+import re
+import sys
+import time
+import urllib.robotparser
+from dataclasses import dataclass
+from typing import Callable, Dict, Iterator, List, Optional
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+from bs4 import BeautifulSoup
+
+from .titulo import Titulo, ler_titulo_locomotiva, ler_titulo_sebo
+
+AGENTE = "garimpo-cds/0.1 (uso pessoal, compara precos de CDs uma vez por semana)"
+
+
+@dataclass
+class Anuncio:
+    loja: str              # "locomotiva" ou "sebo_mosaico"
+    lista: str             # "usados", "novos" ou "cds"
+    id: str                # id do produto na loja
+    titulo: str
+    url: str
+    preco: float
+    preco_antigo: Optional[float]
+    disponivel: bool
+    info: Titulo
+
+
+# --------------------------------------------------------------- leitura de preço
+
+_PRECO = re.compile(r"R\$\s*([\d.]+,\d{2})")
+
+
+def ler_precos(texto: str) -> List[float]:
+    """Preços de um cartão de produto, sem parcelas ("12 x de R$ 9,00") e sem Pix."""
+    precos = []
+    for m in _PRECO.finditer(texto):
+        antes = texto[max(0, m.start() - 12): m.start()].lower()
+        depois = texto[m.end(): m.end() + 16].lower()
+        if re.search(r"x\s*de\s*$", antes) or re.search(r"\d+\s*x\s*$", antes):
+            continue
+        if re.match(r"\s*(com|no|via|à vista no|a vista no)\s+pix", depois):
+            continue
+        if re.search(r"(acima de|a partir de)\s*$", antes):
+            continue
+        valor = float(m.group(1).replace(".", "").replace(",", "."))
+        precos.append(valor)
+    return precos
+
+
+def _limpar_url(url: str) -> str:
+    partes = urlsplit(url)
+    return urlunsplit((partes.scheme, partes.netloc, partes.path, "", ""))
+
+
+def ler_cartoes(html, base: str, padrao_id: re.Pattern) -> List[dict]:
+    """Acha cada produto da página pelo link dele e lê título, preço e estoque.
+
+    Não depende das classes do tema da loja: sobe a partir do link do produto até
+    o bloco que tem o preço e nenhum outro produto.
+    """
+    sopa = BeautifulSoup(html, "html.parser")
+    grupos: Dict[str, list] = {}
+    ordem: List[str] = []
+    for a in sopa.find_all("a", href=True):
+        m = padrao_id.search(a["href"])
+        if not m:
+            continue
+        pid = m.group(1)
+        if pid not in grupos:
+            grupos[pid] = []
+            ordem.append(pid)
+        grupos[pid].append(a)
+
+    def ids_em(no) -> set:
+        achados = set()
+        for a in no.find_all("a", href=True):
+            m = padrao_id.search(a["href"])
+            if m:
+                achados.add(m.group(1))
+        return achados
+
+    cartoes = []
+    for pid in ordem:
+        links = grupos[pid]
+        no = links[0]
+        bloco = None
+        while no.parent is not None and no.parent.name not in ("body", "[document]"):
+            no = no.parent
+            if ids_em(no) - {pid}:
+                break
+            if _PRECO.search(no.get_text(" ")):
+                bloco = no
+        if bloco is None:
+            continue
+
+        candidatos = []
+        for a in links:
+            candidatos.append(a.get_text(" ", strip=True))
+            candidatos.append(a.get("title", ""))
+            for tag in a.find_all(True):
+                candidatos.append(tag.get("title", "") or tag.get("alt", ""))
+        for h in bloco.find_all(re.compile(r"^h[1-6]$")):
+            candidatos.append(h.get_text(" ", strip=True))
+        # O link do título às vezes também tem o preço e as parcelas: corta ali
+        limpos = [re.split(r"R\$", c)[0].strip(" -|") for c in candidatos if c]
+        titulo = max((c for c in limpos if c), key=len, default="")
+
+        texto = re.sub(r"\s+", " ", bloco.get_text(" "))
+        precos = ler_precos(texto)
+        if not precos or not titulo:
+            continue
+        atual = min(precos)
+        antigo = max(precos) if max(precos) > atual else None
+        esgotado = re.search(r"\b(esgotado|sem estoque|indispon[ií]vel)\b", texto, re.I)
+        cartoes.append({
+            "id": pid,
+            "titulo": re.sub(r"\s+", " ", titulo),
+            "url": _limpar_url(urljoin(base, links[0]["href"])),
+            "preco": atual,
+            "preco_antigo": antigo,
+            "disponivel": not esgotado,
+        })
+    return cartoes
+
+
+# -------------------------------------------------------------------- progresso
+
+def progresso(texto: str, fim: bool = False) -> None:
+    """Mostra onde a leitura está. No Terminal reescreve a mesma linha; no log, uma linha a cada 10 páginas."""
+    if sys.stdout.isatty():
+        sys.stdout.write("\r\033[K" + texto + ("\n" if fim else ""))
+        sys.stdout.flush()
+    elif fim or re.search(r"página \d*0,", texto):
+        print(texto, flush=True)
+
+
+# ------------------------------------------------------------------------ lojas
+
+LOCOMOTIVA_BASE = "https://www.locomotivadiscos.com.br/"
+LOCOMOTIVA_LISTAS = {
+    "usados": "cds-usados-ct-434a0",
+    "novos": "cds-novos-ct-3afa5",
+}
+_ID_LOCOMOTIVA = re.compile(r"(?:^|/)pd-([0-9a-f]+)-[^/?#]*\.html", re.I)
+
+
+def listar_locomotiva(buscar: Callable[[str], str], max_paginas: int = 400,
+                      listas: Optional[List[str]] = None) -> Iterator[Anuncio]:
+    for lista in listas or list(LOCOMOTIVA_LISTAS):
+        caminho = LOCOMOTIVA_LISTAS[lista]
+        vistos = set()
+        for pagina in range(1, max_paginas + 1):
+            url = f"{LOCOMOTIVA_BASE}{caminho}?pageNum={pagina}&sortBy="
+            cartoes = ler_cartoes(buscar(url), LOCOMOTIVA_BASE, _ID_LOCOMOTIVA)
+            novos = [c for c in cartoes if c["id"] not in vistos]
+            if not novos:
+                break
+            progresso(f"Locomotiva, {lista}: página {pagina}, {len(vistos) + len(novos)} CDs até agora")
+            for c in novos:
+                vistos.add(c["id"])
+                info = ler_titulo_locomotiva(c["titulo"])
+                if info.estado == "?":
+                    info.estado = "usado" if lista == "usados" else "novo"
+                yield Anuncio("locomotiva", lista, c["id"], c["titulo"], c["url"],
+                              c["preco"], c["preco_antigo"], c["disponivel"], info)
+
+
+SEBO_BASE = "https://www.sebomosaico.com.br/"
+_ID_SEBO = re.compile(r"/produtos/([a-z0-9-]+)/?", re.I)
+
+
+def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterator[Anuncio]:
+    vistos = set()
+    for pagina in range(1, max_paginas + 1):
+        if pagina == 1:
+            url = f"{SEBO_BASE}cds/?sort_by=created-descending"
+        else:
+            url = f"{SEBO_BASE}cds/page/{pagina}/?sort_by=created-descending"
+        cartoes = ler_cartoes(buscar(url), SEBO_BASE, _ID_SEBO)
+        novos = [c for c in cartoes if c["id"] not in vistos]
+        if not novos:
+            break
+        progresso(f"Sebo Mosaico: página {pagina}, {len(vistos) + len(novos)} CDs até agora")
+        for c in novos:
+            vistos.add(c["id"])
+            info = ler_titulo_sebo(c["titulo"], c["url"])
+            yield Anuncio("sebo_mosaico", "cds", c["id"], c["titulo"], c["url"],
+                          c["preco"], c["preco_antigo"], c["disponivel"], info)
+
+
+# --------------------------------------------------------------------- internet
+
+class Navegador:
+    """Busca páginas com calma e respeitando o robots.txt de cada loja."""
+
+    def __init__(self, intervalo: float = 2.0, sessao=None):
+        import requests  # só precisa na rodada de verdade
+
+        self.intervalo = intervalo
+        self.sessao = sessao or requests.Session()
+        self.sessao.headers["User-Agent"] = AGENTE
+        self._robots: Dict[str, urllib.robotparser.RobotFileParser] = {}
+        self._ultima = 0.0
+
+    def _permitido(self, url: str) -> bool:
+        partes = urlsplit(url)
+        raiz = f"{partes.scheme}://{partes.netloc}"
+        if raiz not in self._robots:
+            rp = urllib.robotparser.RobotFileParser()
+            try:
+                resp = self.sessao.get(raiz + "/robots.txt", timeout=30)
+                rp.parse(resp.text.splitlines() if resp.ok else [])
+            except Exception:
+                rp.parse([])
+            self._robots[raiz] = rp
+        return self._robots[raiz].can_fetch(AGENTE, url)
+
+    def __call__(self, url: str) -> bytes:
+        if not self._permitido(url):
+            raise PermissionError(f"O robots.txt da loja não libera {url}")
+        espera = self.intervalo - (time.monotonic() - self._ultima)
+        if espera > 0:
+            time.sleep(espera)
+        ultimo_erro = None
+        for tentativa in range(3):
+            try:
+                resp = self.sessao.get(url, timeout=45)
+                self._ultima = time.monotonic()
+                if resp.status_code == 404:
+                    return b""
+                resp.raise_for_status()
+                # Bytes: o BeautifulSoup lê o charset da própria página
+                return resp.content
+            except Exception as erro:  # rede instável: espera e tenta de novo
+                ultimo_erro = erro
+                if tentativa < 2:
+                    print(f"\n  A página não abriu ({type(erro).__name__}). Tento de novo em "
+                          f"{5 * (tentativa + 1)} s: {url}", flush=True)
+                    time.sleep(5 * (tentativa + 1))
+        raise RuntimeError(f"Não consegui abrir {url}: {ultimo_erro}")

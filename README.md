@@ -1,1 +1,86 @@
-# garimpo-cds
+# Garimpo de CDs
+
+Uma vez por semana, lê todos os CDs da **Locomotiva Discos** (usados e novos) e do **Sebo Mosaico**, guarda os preços e monta uma planilha para decidir qual CD comprar no mês.
+
+## O que sai
+
+Cada rodada gera `saidas/cds-AAAA-MM-DD.xlsx` com estas abas:
+
+- **Compra do mês:** os CDs da sua wishlist que estão à venda, do mais barato para o mais caro em relação ao preço de referência. Embaixo, os achados baratos de artistas que você já curte (da wishlist ou da coleção) e que você ainda não tem.
+- **Wishlist:** cada CD da wishlist, com a melhor oferta ou "Não está à venda".
+- **Mudanças:** o que chegou, baixou, subiu, esgotou ou saiu das lojas desde a rodada anterior. O que é da wishlist vem primeiro.
+- **Locomotiva - Usados**, **Locomotiva - Novos** e **Sebo Mosaico:** tudo o que cada loja tem, com filtro em cada coluna.
+
+## Como ele decide se está barato
+
+1. **Mesmo CD em outro anúncio.** Compara com o mesmo disco nas duas lojas agora e com os anúncios dele que já saíram das lojas. Compara usado com usado, novo com novo, e duplo ou box só com duplo ou box. Prefere comparar importado com importado.
+   - **Barato:** 15% ou mais abaixo da referência.
+   - **Caro:** mais de 15% acima.
+   - **Na média:** o resto.
+2. **Sem outro anúncio do mesmo CD**, compara com os CDs parecidos da mesma loja (por exemplo, usados importados do Sebo Mosaico): **Barato para a loja** fica entre os 25% mais baratos, **Caro para a loja** entre os 25% mais caros.
+3. Se o preço baixou desde a rodada anterior, a coluna "Por quê" avisa.
+
+O histórico fica em `dados/historico.sqlite`, então a comparação melhora a cada semana. Os limites ficam no `config.json`.
+
+## Como usar no Mac
+
+1. **Baixe a pasta** e abra o Terminal nela:
+   ```bash
+   cd ~/Downloads/garimpo-cds
+   ```
+2. **Crie o ambiente** (uma vez só):
+   ```bash
+   python3 -m venv .venv
+   .venv/bin/pip install -r requirements.txt
+   ```
+3. **Confira se ele lê as lojas.** Lê só a primeira página de cada lista e mostra três CDs de cada:
+   ```bash
+   .venv/bin/python -m garimpo teste
+   ```
+   Se alguma lista aparecer com 0 CDs, ele guarda a página em `debug/`. Me mande esse arquivo que eu ajusto a leitura.
+4. **Rode de verdade.** Demora alguns minutos, porque lê uma página a cada 2 segundos para não pesar nas lojas:
+   ```bash
+   .venv/bin/python -m garimpo rodar
+   ```
+5. **Agende toda semana** (domingo às 10h; se o Mac estiver dormindo, roda quando acordar):
+   ```bash
+   bash agendar.sh
+   ```
+   Para tirar: `bash agendar.sh remover`.
+
+## Sua wishlist e sua coleção
+
+- `wishlist.csv`: colunas `artista`, `album`, `estado` (`usado`, `novo` ou `qualquer`), `preco_planilha_antiga`, `notas`. Já vem com as 120 da sua planilha antiga. 18 delas vieram sem artista (a planilha antiga tinha `#VALUE!`); preencha o artista para elas serem achadas com segurança. `S/T` e `2` só são achados com o artista.
+- `colecao.csv`: colunas `artista`, `album`, `preco_pago`. Já vem com os 30 CDs da aba Lipe. Serve para os achados não sugerirem o que você já tem.
+
+Dá para editar os dois no Numbers ou no Excel, desde que salve como CSV.
+
+## Ajustes no `config.json`
+
+- `orcamento_mensal`: com um valor, a "Compra do mês" marca o que cabe no orçamento, na ordem da lista.
+- `frete_estimado`: some um frete por loja ao preço, para comparar o total.
+- `limites`: os 15% e os 25% de cima.
+- `discogs`: desligado. Para ligar, gere um token pessoal nas configurações de desenvolvedor da sua conta do Discogs, deixe `"ativo": true` e rode com `DISCOGS_TOKEN=seu_token .venv/bin/python -m garimpo rodar`. Aí a "Compra do mês" mostra o menor preço do Discogs em reais. Esse preço não inclui frete de fora nem imposto de importação, e não fica guardado.
+
+## Publicar no GitHub
+
+O repositório é seu, no `filipepacheco`:
+
+```bash
+git init
+git add .
+git commit -m "Garimpo de CDs"
+gh repo create filipepacheco/garimpo-cds --private --source . --push
+```
+
+Sem o `gh`, crie o repositório vazio no site do GitHub e siga os comandos que ele mostra.
+
+O `.gitignore` deixa de fora o histórico, as planilhas e os logs.
+
+## Testes
+
+```bash
+.venv/bin/python -m unittest discover -s tests -t .
+```
+
+Os testes usam páginas de exemplo em `tests/fixtures/`, sem internet.

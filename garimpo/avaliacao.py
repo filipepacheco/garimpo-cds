@@ -1,0 +1,243 @@
+"""Diz se o preço de cada anúncio está bom e cruza com a wishlist e a coleção."""
+from __future__ import annotations
+
+import bisect
+import csv
+from dataclasses import dataclass, field
+from difflib import SequenceMatcher
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from .historico import _mediana, chave
+from .lojas import Anuncio
+from .titulo import normalizar
+
+NOMES_LOJAS = {"locomotiva": "Locomotiva", "sebo_mosaico": "Sebo Mosaico"}
+NA_LOJA = {"locomotiva": "na Locomotiva", "sebo_mosaico": "no Sebo Mosaico"}
+DA_LOJA = {"locomotiva": "da Locomotiva", "sebo_mosaico": "do Sebo Mosaico"}
+
+
+def classe_estado(estado: str) -> str:
+    return "novo" if estado == "novo" else "usado"
+
+
+def dinheiro(valor: Optional[float]) -> str:
+    if valor is None:
+        return ""
+    return "R$ " + f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+@dataclass
+class Avaliacao:
+    rotulo: str                     # "Barato", "Na média", "Caro" (ou "... para a loja")
+    base: str                       # de onde veio a comparação, em palavras
+    referencia: Optional[float]     # preço de referência
+    desconto: float                 # 0,25 = 25% abaixo da referência
+    menor_visto: Optional[float] = None
+    baixou_de: Optional[float] = None
+    primeira_vez: Optional[str] = None
+
+
+# ------------------------------------------------------------------- avaliação
+
+def avaliar(anuncios: List[Anuncio], resumo: Dict[Tuple[str, str], dict],
+            antigos: Dict[str, list], limites: dict) -> Dict[Tuple[str, str], Avaliacao]:
+    barato_ate = limites.get("barato_ate", 0.85)
+    caro_acima = limites.get("caro_acima_de", 1.15)
+    p_barato = limites.get("percentil_barato_loja", 0.25)
+    p_caro = limites.get("percentil_caro_loja", 0.75)
+
+    # Mesmo CD (artista + álbum), por estado e por formato
+    por_cd: Dict[str, List[Anuncio]] = {}
+    grupos_loja: Dict[tuple, List[float]] = {}
+    for a in anuncios:
+        if not a.disponivel:
+            continue
+        k = chave(a.info.artista, a.info.album)
+        if a.info.album and k != "|":
+            por_cd.setdefault(k, []).append(a)
+        g = _grupo_loja(a)
+        grupos_loja.setdefault(g, []).append(a.preco)
+    for precos in grupos_loja.values():
+        precos.sort()
+
+    resultado: Dict[Tuple[str, str], Avaliacao] = {}
+    for a in anuncios:
+        k = chave(a.info.artista, a.info.album)
+        hist = resumo.get((a.loja, a.id), {})
+        menor = hist.get("menor")
+        anterior = hist.get("anterior")
+        baixou_de = anterior if anterior is not None and a.preco < anterior else None
+
+        ref, n_ref, onde = _referencia_do_cd(a, por_cd.get(k, []), antigos.get(k, []))
+        if ref:
+            razao = a.preco / ref
+            if razao <= barato_ate:
+                rotulo = "Barato"
+            elif razao > caro_acima:
+                rotulo = "Caro"
+            else:
+                rotulo = "Na média"
+            if n_ref == 1:
+                base = f"Mesmo CD {onde}: {dinheiro(ref)}"
+            else:
+                base = f"Mesmo CD em {n_ref} anúncios ({onde}): mediana {dinheiro(ref)}"
+            desconto = 1 - razao
+        else:
+            precos = grupos_loja.get(_grupo_loja(a), [a.preco])
+            ref = _mediana(precos)
+            posicao = bisect.bisect_left(precos, a.preco) / max(len(precos), 1)
+            if posicao <= p_barato and a.preco < ref:
+                rotulo = "Barato para a loja"
+            elif posicao >= p_caro and a.preco > ref:
+                rotulo = "Caro para a loja"
+            else:
+                rotulo = "Na média da loja"
+            base = f"Não achei o mesmo CD. {_nome_grupo(a)} {DA_LOJA[a.loja]}: mediana {dinheiro(ref)}"
+            desconto = 1 - a.preco / ref if ref else 0.0
+
+        if baixou_de:
+            base += f". Baixou de {dinheiro(baixou_de)}"
+        resultado[(a.loja, a.id)] = Avaliacao(
+            rotulo, base, ref, round(desconto, 3), menor, baixou_de, hist.get("primeira")
+        )
+    return resultado
+
+
+def _grupo_loja(a: Anuncio) -> tuple:
+    return (a.loja, a.lista, classe_estado(a.info.estado), bool(a.info.importado),
+            a.info.duplo or a.info.box)
+
+
+def _nome_grupo(a: Anuncio) -> str:
+    estado = "Novos" if classe_estado(a.info.estado) == "novo" else "Usados"
+    origem = "importados" if a.info.importado else "nacionais"
+    formato = " duplos ou box" if (a.info.duplo or a.info.box) else ""
+    return f"{estado} {origem}{formato}"
+
+
+def _referencia_do_cd(a: Anuncio, iguais: List[Anuncio], antigos: list):
+    """Mediana do mesmo CD em outros anúncios: agora nas duas lojas e os que já saíram."""
+    estado = classe_estado(a.info.estado)
+    formato = a.info.duplo or a.info.box
+
+    def compativel(estado_b, imp_b, formato_b, estrito):
+        if classe_estado(estado_b) != estado or bool(formato_b) != bool(formato):
+            return False
+        if estrito and a.info.importado is not None and imp_b is not None:
+            return bool(imp_b) == bool(a.info.importado)
+        return True
+
+    for estrito in (True, False):
+        precos, lojas = [], set()
+        for b in iguais:
+            if (b.loja, b.id) == (a.loja, a.id):
+                continue
+            if compativel(b.info.estado, b.info.importado, b.info.duplo or b.info.box, estrito):
+                precos.append(b.preco)
+                lojas.add(NA_LOJA[b.loja] + " agora")
+        for r in antigos:
+            if compativel(r["estado"], r["importado"], r["duplo"], estrito):
+                valores = [float(x) for x in str(r["precos"]).split(",") if x]
+                if valores:
+                    precos.append(_mediana(valores))
+                    lojas.add("vendido antes " + NA_LOJA[r["loja"]])
+        if precos:
+            return _mediana(precos), len(precos), " e ".join(sorted(lojas))
+    return None, 0, ""
+
+
+# ------------------------------------------------------------ wishlist e coleção
+
+@dataclass
+class Desejo:
+    artista: str
+    album: str
+    estado: str = "qualquer"        # "usado", "novo" ou "qualquer"
+    preco_planilha: Optional[float] = None
+    notas: str = ""
+    linha: int = 0
+    achados: List[Anuncio] = field(default_factory=list)
+
+
+def ler_wishlist(caminho: str) -> List[Desejo]:
+    desejos = []
+    with open(caminho, newline="", encoding="utf-8") as f:
+        for i, linha in enumerate(csv.DictReader(f), start=2):
+            album = (linha.get("album") or "").strip()
+            if not album:
+                continue
+            preco = (linha.get("preco_planilha_antiga") or "").replace(",", ".").strip()
+            desejos.append(Desejo(
+                artista=(linha.get("artista") or "").strip(),
+                album=album,
+                estado=(linha.get("estado") or "qualquer").strip().lower() or "qualquer",
+                preco_planilha=float(preco) if preco else None,
+                notas=(linha.get("notas") or "").strip(),
+                linha=i,
+            ))
+    return desejos
+
+
+def ler_colecao(caminho: str) -> List[Tuple[str, str]]:
+    itens = []
+    with open(caminho, newline="", encoding="utf-8") as f:
+        for linha in csv.DictReader(f):
+            album = (linha.get("album") or "").strip()
+            if album:
+                itens.append(((linha.get("artista") or "").strip(), album))
+    return itens
+
+
+def _parecido(a: str, b: str, minimo: float) -> bool:
+    if not a or not b:
+        return False
+    if a == b:
+        return True
+    # Títulos cortados pela loja ("Live In Chicag")
+    menor, maior = sorted((a, b), key=len)
+    if len(menor) >= 8 and maior.startswith(menor):
+        return True
+    return SequenceMatcher(None, a, b).ratio() >= minimo
+
+
+def mesmo_artista(a: str, b: str) -> bool:
+    na, nb = normalizar(a), normalizar(b)
+    if not na or not nb:
+        return False
+    if _parecido(na, nb, 0.85):
+        return True
+    # "BRUNO MARS + ANDERSON PAAK" contém "bruno mars"
+    curto, longo = sorted((na, nb), key=len)
+    return len(curto) >= 4 and f" {curto} " in f" {longo} "
+
+
+def mesmo_cd(artista: str, album: str, anuncio: Anuncio) -> bool:
+    album_n = normalizar(album)
+    album_b = normalizar(anuncio.info.album)
+    # "S/T" e o álbum com o nome da banda são o mesmo disco
+    if artista.strip():
+        album_n = album_n or normalizar(artista)
+        album_b = album_b or normalizar(anuncio.info.artista)
+    if not album_n:
+        return False
+    if artista.strip():
+        return mesmo_artista(artista, anuncio.info.artista) and _parecido(album_n, album_b, 0.85)
+    # Sem artista (vieram assim da planilha antiga): só um título bem igual
+    return len(album_n) >= 4 and _parecido(album_n, album_b, 0.93)
+
+
+def casar_wishlist(desejos: List[Desejo], anuncios: Iterable[Anuncio]) -> None:
+    disponiveis = [a for a in anuncios if a.disponivel]
+    for d in desejos:
+        d.achados = [a for a in disponiveis if mesmo_cd(d.artista, d.album, a)
+                     and (d.estado == "qualquer" or classe_estado(a.info.estado) == d.estado
+                          or d.estado not in ("usado", "novo"))]
+
+
+def na_colecao(colecao: List[Tuple[str, str]], anuncio: Anuncio) -> bool:
+    return any(mesmo_cd(art, alb, anuncio) for art, alb in colecao)
+
+
+def artistas_que_voce_curte(desejos: List[Desejo], colecao: List[Tuple[str, str]]) -> List[str]:
+    nomes = [d.artista for d in desejos if d.artista] + [art for art, _ in colecao if art]
+    return sorted({n for n in nomes if normalizar(n)})

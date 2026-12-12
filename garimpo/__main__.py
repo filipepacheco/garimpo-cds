@@ -1,0 +1,194 @@
+"""Linha de comando.
+
+    python -m garimpo rodar      lê as duas lojas, guarda os preços e gera a planilha
+    python -m garimpo teste      lê só a primeira página de cada lista, para conferir
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import date
+from typing import Callable, Dict, List, Optional, Tuple
+
+from . import avaliacao, lojas, planilha
+from .historico import Historico
+
+RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _caminho(*partes: str) -> str:
+    return os.path.join(RAIZ, *partes)
+
+
+def ler_config(caminho: Optional[str] = None) -> dict:
+    with open(caminho or _caminho("config.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def coletar(buscar: Callable[[str], bytes], max_paginas: int) -> List[lojas.Anuncio]:
+    anuncios: List[lojas.Anuncio] = []
+    for nome, gerador in (("Locomotiva", lojas.listar_locomotiva(buscar, max_paginas)),
+                          ("Sebo Mosaico", lojas.listar_sebo(buscar, max_paginas))):
+        antes = len(anuncios)
+        lojas.progresso(f"{nome}: abrindo a primeira página...")
+        try:
+            anuncios.extend(gerador)
+        except PermissionError as erro:
+            print(f"  {nome}: o robots.txt da loja não deixa ler {erro}. Pulei a loja.")
+        except Exception as erro:  # uma loja fora do ar não derruba a outra
+            print(f"  {nome}: parei por causa de um erro ({erro}). Usei o que já tinha lido.")
+        lojas.progresso(f"  {nome}: {len(anuncios) - antes} CDs", fim=True)
+    return anuncios
+
+
+def _mudancas(atuais: List[lojas.Anuncio], anteriores: dict, desejos) -> List[dict]:
+    if not anteriores:
+        return []
+    na_wishlist = {(a.loja, a.id) for d in desejos for a in d.achados}
+    mudancas = []
+    vistos = set()
+    for a in atuais:
+        k = (a.loja, a.id)
+        vistos.add(k)
+        antes = anteriores.get(k)
+        if antes is None:
+            mudancas.append({"tipo": "Chegou", "loja": a.loja, "titulo": a.titulo,
+                             "agora": a.preco, "url": a.url, "wishlist": k in na_wishlist})
+        elif abs(antes["preco"] - a.preco) >= 0.01:
+            tipo = "Baixou" if a.preco < antes["preco"] else "Subiu"
+            mudancas.append({"tipo": tipo, "loja": a.loja, "titulo": a.titulo,
+                             "antes": antes["preco"], "agora": a.preco, "url": a.url,
+                             "wishlist": k in na_wishlist})
+        elif antes["disponivel"] and not a.disponivel:
+            mudancas.append({"tipo": "Esgotou", "loja": a.loja, "titulo": a.titulo,
+                             "antes": antes["preco"], "url": a.url,
+                             "wishlist": k in na_wishlist})
+    for k, antes in anteriores.items():
+        if k not in vistos:
+            mudancas.append({"tipo": "Saiu da loja", "loja": k[0], "titulo": antes["titulo"],
+                             "antes": antes["preco"], "url": antes["url"]})
+    ordem = {"Baixou": 0, "Chegou": 1, "Subiu": 2, "Esgotou": 3, "Saiu da loja": 4}
+    mudancas.sort(key=lambda m: (not m.get("wishlist"), ordem[m["tipo"]], m["titulo"]))
+    return mudancas
+
+
+def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
+          hoje: Optional[str] = None, pasta_dados: Optional[str] = None,
+          pasta_saidas: Optional[str] = None) -> str:
+    hoje = hoje or date.today().isoformat()
+    pasta_dados = pasta_dados or _caminho("dados")
+    pasta_saidas = pasta_saidas or _caminho("saidas")
+    os.makedirs(pasta_dados, exist_ok=True)
+    os.makedirs(pasta_saidas, exist_ok=True)
+    buscar = buscar or lojas.Navegador(config.get("intervalo_entre_paginas_segundos", 2.0))
+
+    print("Lendo as lojas (leva alguns minutos, uma página a cada poucos segundos)...")
+    anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)))
+    if not anuncios:
+        raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
+
+    hist = Historico(os.path.join(pasta_dados, "historico.sqlite"))
+    try:
+        rodada = hist.abrir_rodada(sorted({a.loja for a in anuncios}))
+        for a in anuncios:
+            hist.gravar(rodada, a, hoje)
+        hist.salvar()
+        hist.fechar_rodada(rodada, len(anuncios))
+        anterior = hist.precos_da_rodada(hist.rodada_anterior(rodada))
+        resumo = hist.resumo_por_anuncio()
+        antigos = hist.anuncios_antigos_por_chave(rodada)
+    finally:
+        hist.fechar()
+
+    avaliacoes = avaliacao.avaliar(anuncios, resumo, antigos, config.get("limites", {}))
+
+    desejos = avaliacao.ler_wishlist(_caminho("wishlist.csv")) if os.path.exists(
+        _caminho("wishlist.csv")) else []
+    colecao = avaliacao.ler_colecao(_caminho("colecao.csv")) if os.path.exists(
+        _caminho("colecao.csv")) else []
+    avaliacao.casar_wishlist(desejos, anuncios)
+    curtidos = avaliacao.artistas_que_voce_curte(desejos, colecao)
+    mudancas = _mudancas(anuncios, anterior, desejos)
+
+    discogs_precos: Dict[int, Tuple[Optional[float], Optional[str]]] = {}
+    cfg_discogs = config.get("discogs", {})
+    if cfg_discogs.get("ativo"):
+        token = os.environ.get(cfg_discogs.get("token_env", "DISCOGS_TOKEN"), "")
+        if not token:
+            print("  Discogs: ativo no config.json, mas sem token. Pulei.")
+        else:
+            from .discogs import Discogs
+            dg = Discogs(token)
+            for i, d in enumerate(desejos):
+                if d.achados and d.artista:
+                    try:
+                        discogs_precos[i] = dg.menor_preco(d.artista, d.album)
+                    except Exception as erro:
+                        print(f"  Discogs: parei ({erro}).")
+                        break
+
+    saida = os.path.join(pasta_saidas, f"cds-{hoje}.xlsx")
+    planilha.montar(saida, hoje, anuncios, avaliacoes, desejos, colecao, curtidos,
+                    mudancas, config, discogs_precos)
+
+    disponiveis = sum(1 for d in desejos if d.achados)
+    baratos = sum(1 for d in desejos if any(
+        avaliacoes[(a.loja, a.id)].rotulo.startswith("Barato") for a in d.achados))
+    print(f"\n{len(anuncios)} CDs lidos. Da wishlist: {disponiveis} à venda, {baratos} barato(s).")
+    print(f"Planilha: {saida}")
+    return saida
+
+
+def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional[str] = None) -> int:
+    """Lê a primeira página de cada lista e mostra três CDs de cada uma."""
+    buscar = buscar or lojas.Navegador(2.0)
+    pasta_debug = pasta_debug or _caminho("debug")
+    problemas = 0
+    paginas = [
+        ("Locomotiva, usados", lojas.LOCOMOTIVA_BASE + lojas.LOCOMOTIVA_LISTAS["usados"],
+         lambda: lojas.listar_locomotiva(buscar, 1, ["usados"])),
+        ("Locomotiva, novos", lojas.LOCOMOTIVA_BASE + lojas.LOCOMOTIVA_LISTAS["novos"],
+         lambda: lojas.listar_locomotiva(buscar, 1, ["novos"])),
+        ("Sebo Mosaico", lojas.SEBO_BASE + "cds/?sort_by=created-descending",
+         lambda: lojas.listar_sebo(buscar, 1)),
+    ]
+    for nome, url, ler in paginas:
+        print(f"{nome}: abrindo a primeira página...", flush=True)
+        try:
+            itens = list(ler())
+        except Exception as erro:
+            print(f"{nome}: erro ao ler ({erro})")
+            problemas += 1
+            continue
+        lojas.progresso(f"{nome}: {len(itens)} CDs na primeira página", fim=True)
+        for a in itens[:3]:
+            print(f"   {a.preco:>8.2f}  {a.info.artista} | {a.info.album} | {a.info.estado}")
+        if not itens:
+            problemas += 1
+            os.makedirs(pasta_debug, exist_ok=True)
+            arquivo = os.path.join(pasta_debug, nome.replace(", ", "-").replace(" ", "-") + ".html")
+            try:
+                with open(arquivo, "wb") as f:
+                    f.write(buscar(url))
+                print(f"   Guardei a página em {arquivo}. Me mande esse arquivo.")
+            except Exception:
+                pass
+    return problemas
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    p = argparse.ArgumentParser(prog="python -m garimpo", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("comando", choices=["rodar", "teste"])
+    p.add_argument("--config", help="outro config.json")
+    args = p.parse_args(argv)
+    if args.comando == "teste":
+        return 1 if teste() else 0
+    rodar(ler_config(args.config))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

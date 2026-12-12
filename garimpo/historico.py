@@ -1,0 +1,177 @@
+"""Guarda cada anúncio e o preço dele em cada rodada (SQLite, em dados/)."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime
+from typing import Dict, Iterable, List, Optional, Tuple
+
+from .lojas import Anuncio
+from .titulo import normalizar
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS rodadas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    inicio TEXT NOT NULL,
+    fim TEXT,
+    lojas TEXT,
+    total INTEGER
+);
+CREATE TABLE IF NOT EXISTS anuncios (
+    loja TEXT NOT NULL,
+    id TEXT NOT NULL,
+    lista TEXT,
+    titulo TEXT,
+    url TEXT,
+    artista TEXT,
+    album TEXT,
+    chave TEXT,
+    estado TEXT,
+    importado INTEGER,
+    duplo INTEGER,
+    digipack INTEGER,
+    slipcase INTEGER,
+    box INTEGER,
+    primeira_vez TEXT,
+    ultima_vez TEXT,
+    PRIMARY KEY (loja, id)
+);
+CREATE TABLE IF NOT EXISTS precos (
+    loja TEXT NOT NULL,
+    id TEXT NOT NULL,
+    rodada INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    preco REAL NOT NULL,
+    preco_antigo REAL,
+    disponivel INTEGER,
+    PRIMARY KEY (loja, id, rodada)
+);
+CREATE INDEX IF NOT EXISTS idx_anuncios_chave ON anuncios(chave);
+"""
+
+
+def chave(artista: str, album: str) -> str:
+    art = normalizar(artista)
+    # "S/T" vira o nome da banda, para casar com o mesmo disco escrito por extenso
+    return f"{art}|{normalizar(album) or art}"
+
+
+class Historico:
+    def __init__(self, caminho: str):
+        self.db = sqlite3.connect(caminho)
+        self.db.row_factory = sqlite3.Row
+        self.db.executescript(ESQUEMA)
+
+    def fechar(self) -> None:
+        self.db.close()
+
+    # ------------------------------------------------------------- gravação
+    def abrir_rodada(self, lojas: Iterable[str], agora: Optional[str] = None) -> int:
+        agora = agora or datetime.now().isoformat(timespec="seconds")
+        cur = self.db.execute("INSERT INTO rodadas(inicio, lojas) VALUES (?, ?)",
+                              (agora, ",".join(lojas)))
+        self.db.commit()
+        return cur.lastrowid
+
+    def fechar_rodada(self, rodada: int, total: int, agora: Optional[str] = None) -> None:
+        agora = agora or datetime.now().isoformat(timespec="seconds")
+        self.db.execute("UPDATE rodadas SET fim = ?, total = ? WHERE id = ?",
+                        (agora, total, rodada))
+        self.db.commit()
+
+    def gravar(self, rodada: int, anuncio: Anuncio, data: str) -> None:
+        i = anuncio.info
+        self.db.execute(
+            """INSERT INTO anuncios(loja, id, lista, titulo, url, artista, album, chave,
+                   estado, importado, duplo, digipack, slipcase, box, primeira_vez, ultima_vez)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(loja, id) DO UPDATE SET
+                   lista=excluded.lista, titulo=excluded.titulo, url=excluded.url,
+                   artista=excluded.artista, album=excluded.album, chave=excluded.chave,
+                   estado=excluded.estado, importado=excluded.importado,
+                   duplo=excluded.duplo, digipack=excluded.digipack,
+                   slipcase=excluded.slipcase, box=excluded.box,
+                   ultima_vez=excluded.ultima_vez""",
+            (anuncio.loja, anuncio.id, anuncio.lista, anuncio.titulo, anuncio.url,
+             i.artista, i.album, chave(i.artista, i.album), i.estado,
+             None if i.importado is None else int(i.importado), int(i.duplo),
+             int(i.digipack), int(i.slipcase), int(i.box), data, data),
+        )
+        self.db.execute(
+            """INSERT OR REPLACE INTO precos(loja, id, rodada, data, preco, preco_antigo, disponivel)
+               VALUES (?,?,?,?,?,?,?)""",
+            (anuncio.loja, anuncio.id, rodada, data, anuncio.preco, anuncio.preco_antigo,
+             int(anuncio.disponivel)),
+        )
+
+    def salvar(self) -> None:
+        self.db.commit()
+
+    # --------------------------------------------------------------- leitura
+    def rodada_anterior(self, rodada: int) -> Optional[int]:
+        """A última rodada completa antes desta."""
+        linha = self.db.execute(
+            "SELECT max(id) FROM rodadas WHERE id < ? AND fim IS NOT NULL", (rodada,)
+        ).fetchone()
+        return linha[0] if linha and linha[0] else None
+
+    def precos_da_rodada(self, rodada: Optional[int]) -> Dict[Tuple[str, str], sqlite3.Row]:
+        if rodada is None:
+            return {}
+        linhas = self.db.execute(
+            """SELECT p.*, a.titulo, a.url, a.artista, a.album, a.chave, a.estado
+               FROM precos p JOIN anuncios a USING (loja, id) WHERE p.rodada = ?""",
+            (rodada,),
+        ).fetchall()
+        return {(r["loja"], r["id"]): r for r in linhas}
+
+    def historico_do_anuncio(self, loja: str, pid: str) -> List[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT data, preco FROM precos WHERE loja = ? AND id = ? ORDER BY rodada",
+            (loja, pid),
+        ).fetchall()
+
+    def resumo_por_anuncio(self) -> Dict[Tuple[str, str], dict]:
+        """Menor preço, mediana e primeiro dia visto de cada anúncio."""
+        resumo: Dict[Tuple[str, str], dict] = {}
+        linhas = self.db.execute(
+            "SELECT loja, id, preco, data FROM precos ORDER BY loja, id, rodada"
+        ).fetchall()
+        for r in linhas:
+            k = (r["loja"], r["id"])
+            item = resumo.setdefault(k, {"precos": [], "primeira": r["data"]})
+            item["precos"].append(r["preco"])
+        for item in resumo.values():
+            ps = sorted(item["precos"])
+            item["menor"] = ps[0]
+            item["mediana"] = _mediana(ps)
+            item["anterior"] = item["precos"][-2] if len(item["precos"]) > 1 else None
+        return resumo
+
+    def anuncios_antigos_por_chave(self, rodada: int) -> Dict[str, List[sqlite3.Row]]:
+        """Anúncios que já sumiram das lojas, com a mediana do que custavam.
+
+        Servem de referência: um CD que já passou pelas lojas a R$ 40 diz algo
+        sobre um anúncio novo dele a R$ 90.
+        """
+        linhas = self.db.execute(
+            """SELECT a.loja, a.id, a.chave, a.estado, a.importado, a.duplo,
+                      group_concat(p.preco) AS precos
+               FROM anuncios a JOIN precos p USING (loja, id)
+               WHERE NOT EXISTS (SELECT 1 FROM precos q
+                                 WHERE q.loja = a.loja AND q.id = a.id AND q.rodada = ?)
+               GROUP BY a.loja, a.id""",
+            (rodada,),
+        ).fetchall()
+        por_chave: Dict[str, List[sqlite3.Row]] = {}
+        for r in linhas:
+            por_chave.setdefault(r["chave"], []).append(r)
+        return por_chave
+
+
+def _mediana(valores: List[float]) -> float:
+    ps = sorted(valores)
+    n = len(ps)
+    if n == 0:
+        return 0.0
+    meio = n // 2
+    return ps[meio] if n % 2 else (ps[meio - 1] + ps[meio]) / 2

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.lipe.garimpo-cds</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>PASTA/.venv/bin/python</string>
+        <string>-m</string>
+        <string>garimpo</string>
+        <string>rodar</string>
+    </array>
+    <key>WorkingDirectory</key>
+    <string>PASTA</string>
+    <!-- Domingo às 10h. Se o Mac estiver dormindo, roda quando acordar. -->
+    <key>StartCalendarInterval</key>
+    <dict>
+        <key>Weekday</key>
+        <integer>0</integer>
+        <key>Hour</key>
+        <integer>10</integer>
+        <key>Minute</key>
+        <integer>0</integer>
+    </dict>
+    <key>StandardOutPath</key>
+    <string>PASTA/logs/rodada.log</string>
+    <key>StandardErrorPath</key>
+    <string>PASTA/logs/rodada.log</string>
+</dict>
+</plist>

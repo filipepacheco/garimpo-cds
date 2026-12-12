@@ -1,0 +1,20 @@
+{
+  "intervalo_entre_paginas_segundos": 2.0,
+  "max_paginas_por_lista": 400,
+  "frete_estimado": {
+    "locomotiva": 0,
+    "sebo_mosaico": 0
+  },
+  "orcamento_mensal": 0,
+  "discogs": {
+    "ativo": false,
+    "token_env": "DISCOGS_TOKEN"
+  },
+  "limites": {
+    "barato_ate": 0.85,
+    "caro_acima_de": 1.15,
+    "percentil_barato_loja": 0.25,
+    "percentil_caro_loja": 0.75
+  },
+  "max_achados": 50
+}

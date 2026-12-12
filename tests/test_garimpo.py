@@ -1,0 +1,181 @@
+import csv
+import os
+import shutil
+import tempfile
+import unittest
+from unittest import mock
+
+from openpyxl import load_workbook
+
+from garimpo import __main__ as cli
+from garimpo import avaliacao, lojas
+from garimpo.titulo import ler_titulo_locomotiva, ler_titulo_sebo, normalizar
+
+AQUI = os.path.dirname(os.path.abspath(__file__))
+
+
+def fixture(nome):
+    with open(os.path.join(AQUI, "fixtures", nome), "rb") as f:
+        return f.read()
+
+
+def buscador(paginas):
+    """Finge a internet: devolve a página certa para cada endereço."""
+    chamadas = []
+
+    def buscar(url):
+        chamadas.append(url)
+        for trecho, html in paginas.items():
+            if trecho in url:
+                return html
+        return b"<html><body>nada</body></html>"
+    buscar.chamadas = chamadas
+    return buscar
+
+
+class TestTitulos(unittest.TestCase):
+    def test_locomotiva(self):
+        t = ler_titulo_locomotiva("CD DINOSAUR JR. - SWEEP IT INTO SPACE (NOVO/LACRADO/IMP)(DIGIPACK)")
+        self.assertEqual((t.artista, t.album, t.estado, t.importado, t.digipack),
+                         ("DINOSAUR JR.", "SWEEP IT INTO SPACE", "novo", True, True))
+        t = ler_titulo_locomotiva("BOX 311 - ARCHIVE (4xCDs + LIVRO) (USADO/IMP)")
+        self.assertTrue(t.box and t.duplo)
+        self.assertEqual(t.estado, "usado")
+        t = ler_titulo_locomotiva("CD BRUNO MARS + ANDERSON PAAK - AN EVENING WITH SILK SONIC (NOVO/LACR")
+        self.assertEqual(t.estado, "novo")
+
+    def test_sebo(self):
+        t = ler_titulo_sebo("CD Duplo - Panic! At The Disco - Live In Chicag - Imp - Semi")
+        self.assertEqual((t.artista, t.album, t.estado, t.importado, t.duplo),
+                         ("Panic! At The Disco", "Live In Chicag", "usado", True, True))
+        t = ler_titulo_sebo("Cd - Xou Da Xuxa - Seminovo")
+        self.assertEqual((t.artista, t.album), ("", "Xou Da Xuxa"))
+
+    def test_normalizar(self):
+        self.assertEqual(normalizar("THE WHITE STRIPES"), "white stripes")
+        self.assertEqual(normalizar("Motörhead"), "motorhead")
+        self.assertEqual(normalizar("RAGE AGAINST THE MACHINE- S/T"), "rage against the machine")
+
+
+class TestLojas(unittest.TestCase):
+    def test_precos_sem_parcelas(self):
+        self.assertEqual(lojas.ler_precos("R$120,00 12 x de R$12,34"), [120.0])
+        self.assertEqual(lojas.ler_precos("R$ 42,00 R$ 22,00 ou 2x de R$ 11,00"), [42.0, 22.0])
+
+    def test_locomotiva(self):
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": fixture("locomotiva_p1.html")})
+        itens = list(lojas.listar_locomotiva(buscar, 5, ["usados"]))
+        self.assertEqual([a.id for a in itens], ["aa11b2", "bb22c3", "cc33d4", "dd44e5"])
+        interpol = itens[1]
+        self.assertEqual((interpol.preco, interpol.preco_antigo), (22.0, 42.0))
+        self.assertEqual(interpol.url,
+                         "https://www.locomotivadiscos.com.br/pd-bb22c3-cd-interpol-antics-usado.html")
+        self.assertFalse(itens[2].disponivel)
+        self.assertEqual(itens[3].info.estado, "usado")   # sem marca: vale a lista
+        self.assertEqual(len(buscar.chamadas), 2)          # parou na página vazia
+
+    def test_sebo(self):
+        buscar = buscador({"cds/?sort_by": fixture("sebo_p1.html")})
+        itens = list(lojas.listar_sebo(buscar, 5))
+        self.assertEqual(len(itens), 4)
+        self.assertEqual(itens[0].preco, 45.0)
+        self.assertEqual(itens[0].info.artista, "Bloc Party")
+        self.assertEqual(itens[0].info.importado, False)
+        self.assertFalse(itens[2].disponivel)
+        self.assertIn("page/2", buscar.chamadas[1])
+
+
+class TestWishlist(unittest.TestCase):
+    def anuncio(self, titulo, preco=10.0):
+        return lojas.Anuncio("locomotiva", "usados", titulo, titulo, "", preco, None, True,
+                             ler_titulo_locomotiva(titulo))
+
+    def test_mesmo_cd(self):
+        a = self.anuncio("CD RAGE AGAINST THE MACHINE - RAGE AGAINST THE MACHINE (USADO)")
+        self.assertTrue(avaliacao.mesmo_cd("Rage Against The Machine", "S/T", a))
+        b = self.anuncio("CD THE WHITE STRIPES - ELEPHANT (NOVO/LACRADO)")
+        self.assertTrue(avaliacao.mesmo_cd("White Stripes", "Elephant", b))
+        self.assertFalse(avaliacao.mesmo_cd("White Stripes", "De Stijl", b))
+        c = self.anuncio("CD SONIC YOUTH - DAYDREAM NATION (NOVO/LACRADO/IMP)")
+        self.assertTrue(avaliacao.mesmo_cd("", "Daydeam Nation", c))
+
+    def test_arquivos_da_planilha_antiga(self):
+        raiz = os.path.dirname(AQUI)
+        desejos = avaliacao.ler_wishlist(os.path.join(raiz, "wishlist.csv"))
+        colecao = avaliacao.ler_colecao(os.path.join(raiz, "colecao.csv"))
+        self.assertEqual(len(desejos), 120)
+        self.assertEqual(len(colecao), 30)
+
+
+class TestRodada(unittest.TestCase):
+    def setUp(self):
+        self.pasta = tempfile.mkdtemp()
+        self.wishlist = os.path.join(self.pasta, "wishlist.csv")
+        with open(self.wishlist, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["artista", "album", "estado", "preco_planilha_antiga", "notas"])
+            w.writerow(["Interpol", "Antics", "qualquer", "50", ""])
+            w.writerow(["Pixies", "Doolittle", "qualquer", "60", ""])
+            w.writerow(["Cocteau Twins", "Treasure", "qualquer", "68", ""])
+        self.colecao = os.path.join(self.pasta, "colecao.csv")
+        with open(self.colecao, "w", newline="", encoding="utf-8") as f:
+            csv.writer(f).writerows([["artista", "album"], ["Radiohead", "OK Computer"]])
+        self.config = cli.ler_config()
+
+    def tearDown(self):
+        shutil.rmtree(self.pasta)
+
+    def caminho(self, *partes):
+        nome = partes[-1]
+        if nome == "wishlist.csv":
+            return self.wishlist
+        if nome == "colecao.csv":
+            return self.colecao
+        return os.path.join(self.pasta, *partes)
+
+    def test_duas_rodadas(self):
+        loco = fixture("locomotiva_p1.html")
+        sebo = fixture("sebo_p1.html")
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": loco, "cds/?sort_by": sebo})
+        with mock.patch.object(cli, "_caminho", self.caminho):
+            cli.rodar(self.config, buscar, "2026-12-13", self.pasta, self.pasta)
+            # Na semana seguinte o Bloc Party da Locomotiva baixou
+            loco2 = loco.replace(b"R$ 30,00", b"R$ 25,00")
+            buscar2 = buscador({"cds-usados-ct-434a0?pageNum=1&": loco2, "cds/?sort_by": sebo})
+            saida = cli.rodar(self.config, buscar2, "2026-12-20", self.pasta, self.pasta)
+
+        wb = load_workbook(saida)
+        self.assertEqual(wb.sheetnames, ["Compra do mês", "Wishlist", "Mudanças",
+                                         "Locomotiva - Usados", "Sebo Mosaico"])
+        compra = wb["Compra do mês"]
+        linhas = [[c.value for c in r] for r in compra.iter_rows(min_row=6, max_row=7)]
+        # Interpol: R$ 22 na Locomotiva contra R$ 60 no Sebo, o primeiro é barato
+        self.assertEqual(linhas[0][:3], ["Interpol", "Antics", "Locomotiva"])
+        self.assertEqual(linhas[0][5], 22.0)
+        self.assertEqual(linhas[0][8], "Barato")
+        # Pixies esgotou na Locomotiva: a oferta é a do Sebo
+        self.assertEqual(linhas[1][2], "Sebo Mosaico")
+        self.assertEqual(compra.cell(row=6, column=16).hyperlink.target,
+                         "https://www.locomotivadiscos.com.br/pd-bb22c3-cd-interpol-antics-usado.html")
+
+        wish = {r[1]: r[2] for r in wb["Wishlist"].iter_rows(min_row=2, values_only=True)}
+        self.assertEqual(wish["Treasure"], "Não está à venda")
+
+        mud = [r for r in wb["Mudanças"].iter_rows(min_row=2, values_only=True)]
+        self.assertIn(("Baixou", "Locomotiva", "CD BLOC PARTY- SILENT ALARM (USADO)", 30.0, 25.0),
+                      [tuple(m[:5]) for m in mud])
+
+        achados = [r for r in compra.iter_rows(min_row=1, values_only=True)
+                   if r[0] == "Radiohead"]
+        self.assertEqual(achados, [])   # o Kid A está esgotado
+
+    def test_teste_guarda_html_quando_nao_acha(self):
+        buscar = buscador({})
+        with mock.patch("builtins.print"):
+            problemas = cli.teste(buscar, os.path.join(self.pasta, "debug"))
+        self.assertEqual(problemas, 3)
+        self.assertEqual(len(os.listdir(os.path.join(self.pasta, "debug"))), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()
