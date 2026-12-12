@@ -872,6 +872,15 @@ class TestLastfm(unittest.TestCase):
         self.assertEqual(vezes[normalizar("Beyonce")], 170)
         self.assertEqual(len(vezes), 4)
 
+    def test_planilha_quebrada_da_aviso(self):
+        import zipfile
+        from garimpo import planilha as pl
+        quebrada = os.path.join(self.pasta, "quebrada.xlsx")
+        with zipfile.ZipFile(quebrada, "w") as z:
+            z.writestr("outra-coisa.txt", "oi")
+        with self.assertRaisesRegex(ValueError, "não é uma planilha"):
+            pl.acrescentar_ouvidos(quebrada, {"nirvana": 1})
+
     def test_erro_da_api(self):
         from garimpo import lastfm
         with self.assertRaises(RuntimeError):

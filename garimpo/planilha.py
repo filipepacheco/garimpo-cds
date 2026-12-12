@@ -1,6 +1,8 @@
 """Monta a planilha de cada rodada (saidas/cds-AAAA-MM-DD.xlsx)."""
 from __future__ import annotations
 
+import os
+
 from typing import Dict, List, Optional, Tuple
 
 from openpyxl import Workbook
@@ -305,20 +307,34 @@ def montar(caminho: str, data: str, anuncios: List[Anuncio],
             ], rotulo=rotulo, link=a.url)
         aba.fechar()
 
-    wb.save(caminho)
+    _salvar(wb, caminho)
 
 
 ABAS_DAS_LOJAS = ("Locomotiva - Usados", "Locomotiva - Novos", "Sebo Mosaico")
 COLUNA_OUVIDOS = "Vezes que você ouviu o artista"
 
 
+
+def _salvar(wb, caminho: str) -> None:
+    """Salva num arquivo temporário e troca no fim: se algo parar no meio, a
+    planilha antiga continua inteira."""
+    temp = caminho + ".salvando.xlsx"
+    wb.save(temp)
+    os.replace(temp, caminho)
+
 def acrescentar_ouvidos(caminho: str, tocadas: Dict[str, int]) -> int:
     """Põe a coluna de quantas vezes você ouviu o artista numa planilha já pronta.
 
     Vai no fim de cada aba das lojas, para não mexer nos links. Devolve quantos
     CDs ganharam um número."""
+    import zipfile
     from openpyxl import load_workbook
-    wb = load_workbook(caminho)
+    try:
+        wb = load_workbook(caminho)
+    except (zipfile.BadZipFile, KeyError) as erro:
+        raise ValueError(f"{caminho} não é uma planilha .xlsx inteira ({erro}). Se você abriu "
+                         f"e salvou no Numbers ou em outro app, exporte de novo como .xlsx "
+                         f"ou use a planilha original da pasta saidas/") from None
     preenchidos = 0
     for nome in ABAS_DAS_LOJAS:
         if nome not in wb.sheetnames:
@@ -345,6 +361,6 @@ def acrescentar_ouvidos(caminho: str, tocadas: Dict[str, int]) -> int:
                 preenchidos += 1
         if ws.max_row > 1 and nova > len(cabecalho):
             ws.auto_filter.ref = f"A1:{get_column_letter(nova)}{ws.max_row}"
-    wb.save(caminho)
+    _salvar(wb, caminho)
     return preenchidos
 

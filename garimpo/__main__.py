@@ -498,7 +498,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"Não achei plays: configure o Last.fm (veja o README) ou ponha o "
                   f"Library.xml do Apple Music em {pasta_musica}.")
             return 1
-        n = planilha.acrescentar_ouvidos(args.planilha, tocadas)
+        try:
+            n = planilha.acrescentar_ouvidos(args.planilha, tocadas)
+        except (ValueError, FileNotFoundError) as erro:
+            print(f"Não consegui abrir a planilha: {erro}")
+            return 1
         print(f"Pronto: {n} CDs ganharam a coluna Vezes que você ouviu o artista em {args.planilha}")
         return 0
     rodar(config, completa=args.completa, so=args.so)
