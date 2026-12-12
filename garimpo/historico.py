@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS precos (
     PRIMARY KEY (loja, id, rodada)
 );
 CREATE INDEX IF NOT EXISTS idx_anuncios_chave ON anuncios(chave);
+CREATE INDEX IF NOT EXISTS idx_precos_rodada ON precos(rodada);
 """
 
 
