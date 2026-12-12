@@ -316,9 +316,102 @@ class TestCsvDoExcel(unittest.TestCase):
         self.assertIsNone(desejos[0].preco_planilha)
 
     def test_preco_da_planilha(self):
-        self.assertEqual(avaliacao._preco_da_planilha("R$ 1.234,56"), 1234.56)
-        self.assertEqual(avaliacao._preco_da_planilha("28.5"), 28.5)
+        casos = {"28": 28.0, "28,50": 28.5, "28.5": 28.5, "R$ 1.234,56": 1234.56,
+                 "1.234": 1234.0, "R$ 1.234": 1234.0, "1,234.56": 1234.56}
+        for texto, valor in casos.items():
+            self.assertEqual(avaliacao._preco_da_planilha(texto), valor, texto)
         self.assertIsNone(avaliacao._preco_da_planilha(""))
+        self.assertIsNone(avaliacao._preco_da_planilha("#VALUE!"))
+
+    def test_preco_invalido_avisa_a_linha(self):
+        with mock.patch("builtins.print") as p:
+            self._wishlist(b"artista,album,estado,preco_planilha_antiga,notas\n"
+                           b"Blur,Think Tank,qualquer,#VALUE!,\n")
+        self.assertIn("linha 2", " ".join(str(c) for c in p.call_args_list))
+
+    def test_bytes_que_nao_existem_no_cp1252(self):
+        # 0x81 não é UTF-8 nem cp1252: o arquivo ainda é lido
+        desejos = self._wishlist(b"artista,album\nBj\x81rk,Debut\n")
+        self.assertEqual(desejos[0].album, "Debut")
+
+    def test_colecao_do_excel_em_portugues(self):
+        caminho = os.path.join(self.pasta, "colecao.csv")
+        with open(caminho, "wb") as f:
+            f.write("artista;album;preco_pago\r\nBjörk;Debut;60,00\r\n".encode("utf-8-sig"))
+        self.assertEqual(avaliacao.ler_colecao(caminho), [("Björk", "Debut")])
+
+
+def _pagina_locomotiva(numero: int) -> bytes:
+    # Um CD por página, com o número do produto caindo (sem salto de esgotados)
+    pid = format(0xff00 - numero, "x")
+    return (f'<html><body><div><a href="/pd-{pid}-cd-x.html">CD X - DISCO {numero} (USADO)</a>'
+            f'<span>R$ 10,00</span></div></body></html>').encode()
+
+
+def _pagina_sebo(numero: int) -> bytes:
+    return (f'<html><body><div><a href="https://www.sebomosaico.com.br/produtos/cd-x-{numero}/">'
+            f'CD - X - Disco {numero}</a><span>R$ 10,00</span></div></body></html>').encode()
+
+
+class TestLimiteDePaginas(unittest.TestCase):
+    def _avisos(self, gerar):
+        with mock.patch.object(lojas, "progresso") as progresso:
+            itens = list(gerar())
+        avisos = [c.args[0] for c in progresso.call_args_list if "limite" in c.args[0]]
+        return itens, avisos
+
+    def test_locomotiva_avisa_no_limite(self):
+        def buscar(url):
+            return _pagina_locomotiva(int(re.search(r"pageNum=(\d+)", url).group(1)))
+        itens, avisos = self._avisos(lambda: lojas.listar_locomotiva(buscar, 2, ["usados"]))
+        self.assertEqual(len(itens), 2)
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("2 páginas", avisos[0])
+        _, avisos = self._avisos(lambda: lojas.listar_locomotiva(buscar, 2, ["usados"],
+                                                                 avisar_no_limite=False))
+        self.assertEqual(avisos, [])
+
+    def test_sebo_avisa_no_limite(self):
+        def buscar(url):
+            m = re.search(r"page/(\d+)/", url)
+            return _pagina_sebo(int(m.group(1)) if m else 1)
+        itens, avisos = self._avisos(lambda: lojas.listar_sebo(buscar, 2))
+        self.assertEqual(len(itens), 2)
+        self.assertEqual(len(avisos), 1)
+
+    def test_lista_que_acaba_antes_nao_avisa(self):
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": fixture("locomotiva_p1.html")})
+        _, avisos = self._avisos(lambda: lojas.listar_locomotiva(buscar, 5, ["usados"]))
+        self.assertEqual(avisos, [])
+
+
+class TestDiscogs(unittest.TestCase):
+    def test_para_depois_de_tres_respostas_429(self):
+        from garimpo.discogs import Discogs
+
+        class Sessao:
+            headers: dict = {}
+            pedidos = 0
+
+            def get(self, *args, **kwargs):
+                Sessao.pedidos += 1
+                return mock.Mock(status_code=429)
+        with mock.patch("garimpo.discogs.time.sleep") as dormir:
+            with self.assertRaises(RuntimeError):
+                Discogs("x", sessao=Sessao(), intervalo=0).menor_preco("Blur", "13")
+        self.assertEqual(Sessao.pedidos, 3)
+        # Espera o minuto só entre as tentativas, não depois da última
+        self.assertEqual([c.args[0] for c in dormir.call_args_list if c.args[0] == 60], [60, 60])
+
+
+class TestEstado(unittest.TestCase):
+    def test_data_invalida_no_estado_le_tudo(self):
+        pasta = tempfile.mkdtemp()
+        try:
+            cli._guardar_estado(pasta, "esgotados_da_locomotiva", "ontem")
+            self.assertTrue(cli._ler_esgotados_hoje(pasta, "2026-12-12", 28, False))
+        finally:
+            shutil.rmtree(pasta)
 
 
 class TestMudancas(unittest.TestCase):
@@ -475,8 +568,11 @@ class TestRodada(unittest.TestCase):
                     b"Clique aqui para ser avisado</p></body></html>")
         buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": loco, "cds/?sort_by": sebo,
                            "pd-bb22c3-cd-interpol-antics": esgotado})
-        with mock.patch.object(cli, "_caminho", self.caminho):
+        with mock.patch.object(cli, "_caminho", self.caminho), mock.patch("builtins.print") as p:
             saida = cli.rodar(self.config, buscar, "2026-12-13", self.pasta, self.pasta)
+        # Conta só o que esgotou na conferência (o Interpol), não os candidatos todos
+        self.assertTrue(any(re.match(r"Estoque: 1 de \d+ estavam esgotados", str(c.args[0]))
+                            for c in p.call_args_list if c.args), p.call_args_list)
         compra = load_workbook(saida)["Compra do mês"]
         interpol = [r for r in compra.iter_rows(min_row=6, values_only=True) if r[0] == "Interpol"]
         self.assertTrue(interpol)
@@ -623,13 +719,47 @@ class TestRodada(unittest.TestCase):
         self.assertEqual(hist.resumo_por_anuncio()[(a.loja, a.id)]["precos"], [30.0])
         hist.fechar()
 
+    def test_csv_parcial_separado_por_ponto_e_virgula(self):
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": fixture("locomotiva_p1.html"),
+                           "cds/?sort_by": fixture("sebo_p1.html")})
+        with mock.patch.object(cli, "_caminho", self.caminho), mock.patch("builtins.print"):
+            cli.rodar(self.config, buscar, "2026-12-13", self.pasta, self.pasta)
+        with open(os.path.join(self.pasta, "cds-2026-12-13-lendo.csv"), encoding="utf-8-sig") as f:
+            linhas = list(csv.reader(f, delimiter=";"))
+        self.assertEqual(linhas[0][:2], ["Loja", "Lista"])
+        self.assertTrue(any(r[5] == "22,00" for r in linhas[1:]), linhas)
+
+    def test_max_albuns_na_planilha(self):
+        self._exportacoes_de_musica()
+        self.config["max_albuns_na_planilha"] = 0
+        buscar = buscador({"cds-usados-ct-434a0?pageNum=1&": fixture("locomotiva_p1.html"),
+                           "cds/?sort_by": fixture("sebo_p1.html")})
+        with mock.patch.object(cli, "_caminho", self.caminho), mock.patch("builtins.print"):
+            saida = cli.rodar(self.config, buscar, "2026-12-13", self.pasta, self.pasta)
+        linhas = list(load_workbook(saida)["Compra do mês"].iter_rows(values_only=True))
+        cabecalho = [i for i, r in enumerate(linhas)
+                     if r[0] == "Álbuns que você mais ouve e ainda não tem em CD"][0]
+        self.assertFalse([r for r in linhas[cabecalho:cabecalho + 6] if r[1] == "Silent Alarm"])
+
+    def test_teste_nao_guarda_pagina_com_cds(self):
+        buscar = buscador({"pageNum=1&": fixture("locomotiva_p1.html"),
+                           "cds/?results_only": fixture("sebo_p1.html")})
+        pasta_debug = os.path.join(self.pasta, "debug")
+        with mock.patch("builtins.print"):
+            problemas = cli.teste(buscar, pasta_debug)
+        self.assertEqual(problemas, 0)
+        self.assertFalse(os.path.exists(pasta_debug))
+        # Cada lista pede só a primeira página, uma vez
+        self.assertEqual(len(buscar.chamadas), 3, buscar.chamadas)
+
     def test_teste_guarda_html_quando_nao_acha(self):
         buscar = buscador({})
         with mock.patch("builtins.print"):
             problemas = cli.teste(buscar, os.path.join(self.pasta, "debug"))
         self.assertEqual(problemas, 3)
-        # Guarda a página de cada lista que veio sem nenhum CD
+        # Guarda a página de cada lista que veio sem nenhum CD, sem pedir de novo à loja
         self.assertEqual(len(os.listdir(os.path.join(self.pasta, "debug"))), 3)
+        self.assertEqual(len(buscar.chamadas), 4, buscar.chamadas)  # o Sebo tenta 100 e depois 20
 
 
 if __name__ == "__main__":
