@@ -82,7 +82,15 @@ class TestLojas(unittest.TestCase):
         self.assertEqual(itens[0].info.artista, "Bloc Party")
         self.assertEqual(itens[0].info.importado, False)
         self.assertFalse(itens[2].disponivel)
-        self.assertIn("page/2", buscar.chamadas[1])
+        self.assertTrue(any("page/2" in u for u in buscar.chamadas))
+
+    def test_sebo_cem_por_vez_em_json(self):
+        import json as _json
+        corpo = _json.dumps({"html": fixture("sebo_p1.html").decode("utf-8")}).encode()
+        buscar = buscador({"cds/?results_only=true&limit=100": corpo})
+        itens = list(lojas.listar_sebo(buscar, 5))
+        self.assertEqual(len(itens), 4)
+        self.assertEqual(len(buscar.chamadas), 2)  # sem cair nas páginas de 20
 
     def test_esgotado_marcado_por_imagem(self):
         html = (b'<div><a href="/pd-abc123-cd-x.html"><img src="/img/faixa-esgotado.png"></a>'

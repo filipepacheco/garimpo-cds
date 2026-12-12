@@ -169,7 +169,7 @@ def teste(buscar: Optional[Callable[[str], bytes]] = None, pasta_debug: Optional
          lambda: lojas.listar_locomotiva(buscar, 1, ["usados"])),
         ("Locomotiva, novos", lojas.LOCOMOTIVA_BASE + lojas.LOCOMOTIVA_LISTAS["novos"],
          lambda: lojas.listar_locomotiva(buscar, 1, ["novos"])),
-        ("Sebo Mosaico", lojas.SEBO_BASE + "cds/?sort_by=created-descending",
+        ("Sebo Mosaico", lojas.sebo_url(1),
          lambda: lojas.listar_sebo(buscar, 1)),
     ]
     for nome, url, ler in paginas:

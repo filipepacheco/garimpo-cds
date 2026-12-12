@@ -6,6 +6,7 @@ Assim os testes passam páginas salvas, e a rodada de verdade passa a internet.
 from __future__ import annotations
 
 import html as html_lib
+import json
 import re
 import sys
 import time
@@ -195,14 +196,45 @@ SEBO_BASE = "https://www.sebomosaico.com.br/"
 _ID_SEBO = re.compile(r"/produtos/([a-z0-9-]+)/?", re.I)
 
 
+def sebo_url(pagina: int, por_pagina: int = 100) -> str:
+    """Lista de CDs do Sebo. Com por_pagina=100 usa o pedido que a própria loja faz
+    ao rolar a página (traz 100 CDs de uma vez, em vez de 20)."""
+    caminho = "cds/" if pagina == 1 else f"cds/page/{pagina}/"
+    if por_pagina == 20:
+        return f"{SEBO_BASE}{caminho}?sort_by=created-descending"
+    return f"{SEBO_BASE}{caminho}?results_only=true&limit={por_pagina}&sort_by=created-descending"
+
+
+def _html_da_resposta(corpo) -> bytes:
+    """O pedido de 100 por vez responde um JSON com o HTML dentro, no campo "html"."""
+    if isinstance(corpo, str):
+        corpo = corpo.encode("utf-8")
+    inicio = corpo.lstrip()[:1]
+    if inicio == b"{":
+        try:
+            dados = json.loads(corpo.decode("utf-8", "replace"))
+            if isinstance(dados, dict) and isinstance(dados.get("html"), str):
+                return dados["html"].encode("utf-8")
+        except ValueError:
+            pass
+    return corpo
+
+
 def listar_sebo(buscar: Callable[[str], str], max_paginas: int = 400) -> Iterator[Anuncio]:
     vistos = set()
+    por_pagina = 100
     for pagina in range(1, max_paginas + 1):
-        if pagina == 1:
-            url = f"{SEBO_BASE}cds/?sort_by=created-descending"
-        else:
-            url = f"{SEBO_BASE}cds/page/{pagina}/?sort_by=created-descending"
-        cartoes = ler_cartoes(buscar(url), SEBO_BASE, _ID_SEBO)
+        try:
+            cartoes = ler_cartoes(_html_da_resposta(buscar(sebo_url(pagina, por_pagina))),
+                                  SEBO_BASE, _ID_SEBO)
+        except PermissionError:
+            if pagina != 1 or por_pagina == 20:
+                raise
+            cartoes = []
+        if pagina == 1 and not cartoes and por_pagina == 100:
+            # Se a loja não aceitar o pedido de 100, volta para as páginas normais de 20
+            por_pagina = 20
+            cartoes = ler_cartoes(buscar(sebo_url(1, 20)), SEBO_BASE, _ID_SEBO)
         novos = [c for c in cartoes if c["id"] not in vistos]
         if not novos:
             break
