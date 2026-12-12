@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import queue
@@ -147,24 +148,38 @@ def rodar(config: dict, buscar: Optional[Callable[[str], bytes]] = None,
         rodada = hist.abrir_rodada(["locomotiva", "sebo_mosaico"])
 
         lidos = {"n": 0}
+        # Uma lista simples que cresce durante a rodada: dá para abrir no Excel ou no
+        # Numbers enquanto lê. A planilha .xlsx completa só sai no fim.
+        caminho_parcial = os.path.join(pasta_saidas, f"cds-{hoje}-lendo.csv")
+        parcial = open(caminho_parcial, "w", newline="", encoding="utf-8-sig")
+        escritor = csv.writer(parcial)
+        escritor.writerow(["Loja", "Lista", "Artista", "Álbum", "Estado", "Preço", "Em estoque",
+                           "Título na loja", "Link"])
+        print(f"Os CDs lidos vão aparecendo em {caminho_parcial}")
 
         def guardar(a: lojas.Anuncio) -> None:
             # Cada CD vai para o histórico assim que é lido (gravado em disco a cada 100)
             hist.gravar(rodada, a, hoje)
+            escritor.writerow([avaliacao.NOMES_LOJAS.get(a.loja, a.loja), a.lista, a.info.artista,
+                               a.info.album, a.info.estado, f"{a.preco:.2f}".replace(".", ","),
+                               "Sim" if a.disponivel else "Não", a.titulo, a.url])
             lidos["n"] += 1
             if lidos["n"] % 100 == 0:
                 hist.salvar()
+                parcial.flush()
 
         try:
             anuncios = coletar(buscar, int(config.get("max_paginas_por_lista", 400)), guardar)
         except KeyboardInterrupt:
             hist.salvar()
+            parcial.close()
             n = hist.db.execute("SELECT count(*) FROM precos WHERE rodada = ?",
                                 (rodada,)).fetchone()[0]
             print(f"\nParei. Os {n} CDs lidos até aqui ficaram guardados no histórico. "
                   "A planilha só sai numa rodada completa.")
             raise SystemExit(1)
         hist.salvar()
+        parcial.close()
         if not anuncios:
             raise SystemExit("Não achei nenhum CD. Rode `python -m garimpo teste` para ver o que houve.")
         hist.fechar_rodada(rodada, len(anuncios))
